@@ -55,6 +55,14 @@ sudo dnf install poppler-glib python3-pip python3-gobject gtk3 python3-cairo \
     python3-wheel python3-pikepdf python3-img2pdf python3-dateutil libhandy
 ```
 
+**On openSUSE**
+
+```
+sudo zypper install python3-pip python3-wheel python3-gobject \
+    python3-gobject-cairo typelib-1_0-Gtk-3_0 typelib-1_0-Poppler-0_18 \
+    typelib-1_0-Handy-1_0 python3-setuptools gettext python3-dateutil
+```
+
 **On FreeBSD**
 
 ```
