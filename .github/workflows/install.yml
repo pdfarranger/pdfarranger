@@ -10,24 +10,29 @@ jobs:
     env:
       PDFARRANGER_COVERAGE: 1
     steps:
-    - run: sudo apt-get update
     - name: Install APT packages
-      run: sudo apt-get -y install gettext appstream python3-dogtail desktop-file-utils xvfb gir1.2-poppler-0.18
+      run: |
+        sudo apt-get update --error-on=any
+        sudo apt-get -y install gettext appstream gir1.2-gtk-4.0 gir1.2-adw-1 desktop-file-utils xvfb gir1.2-poppler-0.18 libgirepository-2.0-dev libcairo2-dev pkg-config
     - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.14'
     - name: Upgrade pip
       run: pip install --upgrade pip
     - name: Install
-      run: pip3 install -v --upgrade .[image] coverage pytest
+      run: pip3 install -v --upgrade .[image] PyGObject pycairo python-xlib coverage
+    # The data files are installed in the prefix of the Python of setup-python
     - name: AppStream
-      run: appstreamcli validate $HOME/.local/share/metainfo/com.github.jeromerobert.pdfarranger.metainfo.xml
+      run: appstreamcli validate "$(python3 -c 'import sys; print(sys.prefix)')/share/metainfo/com.github.jeromerobert.pdfarranger.metainfo.xml"
     - name: Validate Desktop File
-      run: desktop-file-validate $HOME/.local/share/applications/com.github.jeromerobert.pdfarranger.desktop
-    - name: Dogtail Tests and Coverage
+      run: desktop-file-validate "$(python3 -c 'import sys; print(sys.prefix)')/share/applications/com.github.jeromerobert.pdfarranger.desktop"
+    - name: GUI Tests and Coverage
       run: python3 -X tracemalloc -u -m unittest -v -f tests.test
     - name: Exporter Tests and Coverage
       run: python3 -m coverage run --data-file=.coverage.exporter -m unittest -v -f tests.test_exporter
     - name: Exporter Outlines Tests and Coverage
-      run: python3 -m coverage run --data-file=.coverage.exporter_outlines -m pytest -v tests/test_exporter_outlines.py
+      run: python3 -m coverage run --data-file=.coverage.exporter_outlines -m unittest -v -f tests.test_exporter_outlines
     - name: Core Tests and Coverage
       run: python3 -m coverage run --data-file=.coverage.core -m unittest -v -f tests.test_core
     # Convert to lcov because it's compatible with codecov AND can be combined
@@ -39,21 +44,29 @@ jobs:
         name: ppp-lcov
         path: coverage.lcov
   build-pikepdf-6:
+    # Same runner, GTK 4 packages and Python as the build job, but with PikePDF 6.0.1.
     runs-on: ubuntu-latest
-    # PikePDF 6.0.1
-    container: jeromerobert/pdfarranger-docker-ci:1.5.0
     env:
       PDFARRANGER_COVERAGE: 1
     steps:
+    - name: Install APT packages
+      run: |
+        sudo apt-get update --error-on=any
+        sudo apt-get -y install gettext gir1.2-gtk-4.0 gir1.2-adw-1 xvfb gir1.2-poppler-0.18 libgirepository-2.0-dev libcairo2-dev pkg-config libqpdf-dev
     - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.14'
+    - name: Upgrade pip
+      run: pip install --upgrade pip
     - name: Install
-      run: pip3 install -v .[image] coverage && pip3 install -v --ignore-installed pytest
-    - name: Dogtail Tests and Coverage
+      run: pip3 install -v .[image] "pikepdf==6.0.1" PyGObject pycairo python-xlib coverage
+    - name: GUI Tests and Coverage
       run: python3 -X tracemalloc -u -m unittest -v -f tests.test
     - name: Exporter Tests and Coverage
       run: python3 -m coverage run --data-file=.coverage.exporter -m unittest -v -f tests.test_exporter
     - name: Exporter Outlines Tests and Coverage
-      run: python3 -m coverage run --data-file=.coverage.exporter_outlines -m pytest -v tests/test_exporter_outlines.py
+      run: python3 -m coverage run --data-file=.coverage.exporter_outlines -m unittest -v -f tests.test_exporter_outlines
     - name: Core Tests and Coverage
       run: python3 -m coverage run --data-file=.coverage.core -m unittest -v -f tests.test_core
     - name: Convert to lcov
@@ -80,15 +93,41 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
   build-win32:
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/pdfarranger/wine-mingw64:1.12.0
-      options: --user root
+    # The wine-mingw64 image only provides GTK 3 and MSYS2 does not work in Wine, so the
+    # packages of Win32.md are installed with MSYS2 on Windows
+    # TODO: update container image
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
+    - uses: msys2/setup-msys2@v2
+      with:
+        # MINGW64 is deprecated by MSYS2 and does not provide all packages anymore
+        msystem: UCRT64
+        update: true
+        pacboy: >-
+          gtk4:p
+          libadwaita:p
+          python-gobject:p
+          python-cairo:p
+          poppler:p
+          python-lxml:p
+          qpdf:p
+          pybind11:p
+          gettext:p
+          gnutls:p
+          python-pillow:p
+          python-dateutil:p
+          python-pip:p
+          python-setuptools:p
+          python-cx-freeze:p
+          python-pikepdf:p
+          img2pdf:p
     - uses: actions/checkout@v7
-    - run: ./setup.py build -v
-    - run: HOME=/root wine python setup_win32.py bdist_msi
-    - run: HOME=/root wine python setup_win32.py bdist_zip
+    - run: python setup.py build -v
+    - run: python setup_win32.py bdist_msi
+    - run: python setup_win32.py bdist_zip
     - uses: actions/upload-artifact@v7
       with:
         name: pdfarranger-windows-installer-msi

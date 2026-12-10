@@ -100,21 +100,21 @@ import gi
 
 # check that we don't need GObject.threads_init()
 gi.check_version('3.10.2')
-gi.require_version('Gtk', '3.0')
+gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk
 try:
-    gi.require_version('Handy', '1')
-    from gi.repository import Handy
-except ValueError:
-    Handy = None
+    gi.require_version('Adw', '1')
+    from gi.repository import Adw
+except (ValueError, ImportError):
+    Adw = None
 
-if Gtk.check_version(3, 20, 0):
-    raise Exception('You do not have the required version of GTK+ installed. ' +
-                    'Installed GTK+ version is ' +
+if Gtk.check_version(4, 6, 0):
+    raise Exception('You do not have the required version of GTK installed. ' +
+                    'Installed GTK version is ' +
                     '.'.join([str(Gtk.get_major_version()),
                               str(Gtk.get_minor_version()),
                               str(Gtk.get_micro_version())]) +
-                    '. Required GTK+ version is 3.20 or higher.')
+                    '. Required GTK version is 4.6 or higher.')
 
 from gi.repository import Gdk
 from gi.repository import GObject  # for using custom signals
@@ -142,7 +142,7 @@ def check_gtk_schema_exists():
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             check=True,
             text=True)
-        return 'org.gtk.Settings.ColorChooser' in schemas.stdout
+        return 'org.gtk.gtk4.Settings.ColorChooser' in schemas.stdout
     except FileNotFoundError as e:
         print(e)
         print('ERROR: gsettings failed. Please check GTK depencencies.')
@@ -177,7 +177,9 @@ from . import pageutils
 from . import splitter
 from .search import SearchBarWidget
 from .iconview import CellRendererImage, IconviewCursor, IconviewDragSelect, IconviewPanView
+from .iconview import IconView, ControllerEvent, widget_to_bin_coords
 from .core import img2pdf_supported_img, PageAdder, PDFDocError, PDFRenderer
+from .core import dialog_run, wait_async, margins, box_pack_start
 if 'image/png' in img2pdf_supported_img and 'image/jpeg' in img2pdf_supported_img:
     from .image_exporter import ImageExporter
 else:
@@ -243,19 +245,10 @@ def is_ctrl_pressed():
 
 
 class PdfArranger(Gtk.Application):
-    # Drag and drop ID for pages coming from the same pdfarranger instance
-    MODEL_ROW_INTERN = 1001
-    # Drag and drop ID for pages coming from an other pdfarranger instance
-    MODEL_ROW_EXTERN = 1002
-    # Drag and drop ID for pages coming from a non-pdfarranger application
-    TEXT_URI_LIST = 1003
-    TARGETS_IV = [Gtk.TargetEntry.new('MODEL_ROW_INTERN', Gtk.TargetFlags.SAME_WIDGET,
-                                      MODEL_ROW_INTERN),
-                  Gtk.TargetEntry.new('MODEL_ROW_EXTERN', Gtk.TargetFlags.OTHER_APP,
-                                      MODEL_ROW_EXTERN)]
-    TARGETS_SW = [Gtk.TargetEntry.new('text/uri-list', 0, TEXT_URI_LIST),
-                  Gtk.TargetEntry.new('MODEL_ROW_EXTERN', Gtk.TargetFlags.OTHER_APP,
-                                      MODEL_ROW_EXTERN)]
+    # Drag and drop mime type for pages coming from a pdfarranger instance
+    MODEL_ROW_EXTERN = 'application/x-pdfarranger-pages'
+    # Drag and drop mime type for files coming from a non-pdfarranger application
+    TEXT_URI_LIST = 'text/uri-list'
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, application_id="com.github.jeromerobert.pdfarranger",
@@ -313,16 +306,17 @@ class PdfArranger(Gtk.Application):
         self.window_width_old = 0
         self.set_iv_visible_id = None
         self.vadj_percent = None
-        self.end_rubberbanding = False
         self.disable_quit = False
         multiprocessing.set_start_method('spawn')
         self.quit_flag = multiprocessing.Event()
         self.layer_pos = 0.5, 0.5
         self.password = None
         self.password_toggle = None
+        self.drag_indices = None
+        self.focus_before_popup = None
 
-        # Clipboard for cut copy paste
-        self.clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        # Clipboard for cut copy paste (set in do_activate)
+        self.clipboard = None
 
         self.add_arguments()
 
@@ -367,7 +361,7 @@ class PdfArranger(Gtk.Application):
         return f
 
     def set_color_scheme(self):
-        if Handy:
+        if Adw:
             win_dark = False
             if os.name == 'nt':
                 # Read from Registry whether Windows use dark theme
@@ -381,63 +375,87 @@ class PdfArranger(Gtk.Application):
                     # Use light
                     pass
             try:
-                scheme = Handy.ColorScheme.PREFER_LIGHT
+                scheme = Adw.ColorScheme.PREFER_LIGHT
                 if os.name == 'nt' and win_dark:
-                    scheme = Handy.ColorScheme.PREFER_DARK
+                    scheme = Adw.ColorScheme.PREFER_DARK
                 theme = self.config.theme()
                 if theme == 'dark':
-                    scheme = Handy.ColorScheme.FORCE_DARK
+                    scheme = Adw.ColorScheme.FORCE_DARK
                 elif theme == 'light':
-                    scheme = Handy.ColorScheme.FORCE_LIGHT
-                Handy.StyleManager.get_default().set_color_scheme(scheme)
+                    scheme = Adw.ColorScheme.FORCE_LIGHT
+                Adw.StyleManager.get_default().set_color_scheme(scheme)
             except AttributeError:
-                # This libhandy is too old. 1.5.90 needed ?
                 pass
 
     def __create_main_window(self):
-        """Create the Gtk.ApplicationWindow or Handy.ApplicationWindow"""
+        """Create the Gtk.ApplicationWindow"""
+        if Adw:
+            Adw.init()
+            self.set_color_scheme()
         b = Gtk.Builder()
         b.set_translation_domain(DOMAIN)
-        with open(self.__resource_path(DOMAIN + ".ui")) as ff:
-            s = ff.read()
-            if Handy:
-                Handy.init()
-                s = s.replace("GtkHeaderBar", "HdyHeaderBar")
-            b.add_from_string(s)
-        b.connect_signals(self)
+        b.add_from_file(self.__resource_path(DOMAIN + ".ui"))
         self.uiXML = b
         self.window = self.uiXML.get_object("main_window")
-        if Handy:
-            self.set_color_scheme()
-            # Add an intermediate vertical box
-            box = Gtk.Box()
-            box.props.orientation = Gtk.Orientation.VERTICAL
-            hd = self.uiXML.get_object("header_bar")
-            mb = self.uiXML.get_object("main_box")
-            self.window.remove(hd)
-            self.window.remove(mb)
-            # Replace the Gtk.ApplicationWindow by the Handy one
-            self.window = Handy.ApplicationWindow()
-            box.add(hd)
-            mb.props.expand = True
-            box.add(mb)
-            self.window.add(box)
-        self.window.set_default_icon_name(ICON_ID)
+        Gtk.Window.set_default_icon_name(ICON_ID)
         return b
 
     def __create_menus(self):
         b = Gtk.Builder()
         b.set_translation_domain(DOMAIN)
         b.add_from_file(self.__resource_path("menu.ui"))
-        b.connect_signals(self)
         self.config.set_actions(b)
-        self.popup = Gtk.Menu.new_from_model(b.get_object("popup_menu"))
-        self.popup.attach_to_widget(self.window, None)
+        self.popup = Gtk.PopoverMenu.new_from_model(b.get_object("popup_menu"))
+        self.popup.set_parent(self.iconview)
+        self.popup.set_has_arrow(False)
+        self.popup.set_halign(Gtk.Align.START)
+        self.popup.connect('closed', self.popover_closed)
         main_menu = self.uiXML.get_object("main_menu_button")
         main_menu.set_menu_model(b.get_object("main_menu"))
+        main_menu.get_popover().connect('closed', self.popover_closed)
+        self.window.connect('notify::focus-widget', self.focus_widget_changed)
+
+    def __in_menu(self, widget):
+        """True if widget is a popover menu or the main menu button (or inside them)"""
+        main_menu = self.uiXML.get_object("main_menu_button")
+        return widget.get_ancestor(Gtk.Popover) is not None or widget.is_ancestor(main_menu) or widget == main_menu
+
+    def focus_widget_changed(self, window, _pspec):
+        """Remember the last focused widget outside of the menus"""
+        focus = window.get_focus()
+        if focus is not None and not self.__in_menu(focus):
+            self.focus_before_popup = focus
+        elif focus is not None and not focus.get_mapped():
+            # GTK 4.22 may focus an item of a hidden menu (after the sliding of a submenu),
+            # it would get the key presses
+            GObject.idle_add(self.restore_focus, False)
+
+    def restore_focus(self, menu_closed=True):
+        """Give the focus back to the widget which had it before a menu was shown"""
+        focus = self.window.get_focus()
+        in_closed_menu = menu_closed and self.__in_menu(focus) if focus is not None else False
+        if focus is None or in_closed_menu or not focus.get_mapped():
+            previous = self.focus_before_popup
+            if previous is not None and previous.get_mapped():
+                previous.grab_focus()
+            else:
+                self.iconview.grab_focus()
+        return False
+
+    def popover_closed(self, _popover):
+        """Give back the focus which GTK 4 leaves in the menu (GTK 3 did it itself)"""
+        # When GTK has finished to hide the popover
+        GObject.idle_add(self.restore_focus)
+
+    def popup_menu(self, x, y):
+        """Show the context menu at x, y (iconview widget coordinates)"""
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        self.popup.set_pointing_to(rect)
+        self.popup.popup()
 
     def __create_actions(self):
-        # Both Handy.ApplicationWindow and Gtk.Application are Gio.ActionMap. Some action are window
+        # Both Gtk.ApplicationWindow and Gtk.Application are Gio.ActionMap. Some action are window
         # related some other are application related. As pdfarrager is a single window app does not
         # matter that much.
         self.actions = [
@@ -494,7 +512,9 @@ class PdfArranger(Gtk.Application):
         self.window.add_action(password_toggle)
 
         self.main_menu = self.uiXML.get_object("main_menu_button")
-        self.window.add_action(Gio.PropertyAction.new("main-menu", self.main_menu, "active"))
+        main_menu_action = Gio.SimpleAction.new("main-menu", None)
+        main_menu_action.connect("activate", lambda *_args: self.main_menu.popup())
+        self.window.add_action(main_menu_action)
         for a, k in self.config.get_accels():
             self.set_accels_for_action("win." + a, [k] if isinstance(k, str) else k)
         # Disable actions
@@ -699,8 +719,8 @@ class PdfArranger(Gtk.Application):
         GObject.idle_add(self.render)
 
     def on_action_preferences(self, _action, _option, _unknown):
-        handy_available = True if Handy else False
-        self.config.preferences_dialog(self.window, handy_available)
+        adw_available = True if Adw else False
+        self.config.preferences_dialog(self.window, adw_available)
         self.set_color_scheme()
 
     def on_action_print(self, _action, _option, _unknown):
@@ -755,8 +775,10 @@ class PdfArranger(Gtk.Application):
         return filter_list
 
     def set_title(self, title, subtitle = None):
-        self.uiXML.get_object('header_bar').set_title(title)
-        self.uiXML.get_object('header_bar').set_subtitle(subtitle)
+        self.window.set_title(title)
+        self.uiXML.get_object('title_label').set_label(title)
+        self.uiXML.get_object('subtitle_label').set_label(subtitle or '')
+        self.uiXML.get_object('subtitle_label').set_visible(bool(subtitle))
 
     def do_activate(self):
         """ https://lazka.github.io/pgi-docs/Gio-2.0/classes/Application.html#Gio.Application.do_activate """
@@ -765,39 +787,41 @@ class PdfArranger(Gtk.Application):
         iconsdir = os.path.join(sharedir, 'icons')
         if not os.path.exists(iconsdir):
             iconsdir = os.path.join(sharedir, 'data', 'icons')
-        Gtk.IconTheme.get_default().append_search_path(iconsdir)
+        display = Gdk.Display.get_default()
+        Gtk.IconTheme.get_for_display(display).add_search_path(iconsdir)
+        self.clipboard = display.get_clipboard()
         self.__create_main_window()
         self.set_title(APPNAME)
-        self.window.set_border_width(0)
         self.window.set_application(self)
         if self.config.maximized():
             self.window.maximize()
-        self.window.set_default_size(*self.config.window_size())
-        self.window.connect('delete_event', self.on_quit)
-        self.window.connect('focus_in_event', self.window_focus_in_out_event)
-        self.window.connect('focus_out_event', self.window_focus_in_out_event)
-        self.window.connect('configure_event', self.window_configure_event)
-        self.window.connect('key_press_event', self.window_key_press_event)
+        self.window.set_default_size(*self.config.window_size(display))
+        self.window.connect('close-request', self.on_quit)
+        self.window.connect('notify::is-active', self.window_focus_in_out_event)
+        self.clipboard.connect('changed', self.window_focus_in_out_event)
+        self.window.connect('notify::default-width', self.window_configure_event)
+        key_controller = Gtk.EventControllerKey()
+        key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_controller.connect('key-pressed', self.window_key_press_event)
+        self.window.add_controller(key_controller)
 
         if hasattr(GLib, "unix_signal_add"):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self.close_application)
 
         # Create a scrolled window to hold the thumbnails-container
         self.sw = self.uiXML.get_object('scrolledwindow')
-        self.sw.drag_dest_set(Gtk.DestDefaults.HIGHLIGHT |
-                              Gtk.DestDefaults.DROP,
-                              self.TARGETS_SW,
-                              Gdk.DragAction.COPY)
-        self.sw.connect('drag_data_received', self.sw_dnd_received_data)
-        self.sw.connect('button_press_event', self.sw_button_press_event)
-        self.sw.connect('scroll_event', self.sw_scroll_event)
+        scroll_controller = Gtk.EventControllerScroll.new(
+            Gtk.EventControllerScrollFlags.BOTH_AXES)
+        scroll_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        scroll_controller.connect('scroll', self.sw_scroll_event)
+        self.sw.add_controller(scroll_controller)
 
         # Create ListStore model and IconView
         self.model = Gtk.ListStore(GObject.TYPE_PYOBJECT, str)
         self.undomanager = undo.Manager(self)
         self.zoom_set(self.config.zoom_level())
 
-        self.iconview = Gtk.IconView(self.model)
+        self.iconview = IconView(self.model, self.iv_size_allocate)
         self.iconview.clear()
         self.iconview.set_item_width(-1)
 
@@ -811,28 +835,41 @@ class PdfArranger(Gtk.Application):
         cell_text_renderer.props.ellipsize = Pango.EllipsizeMode.MIDDLE
 
         self.iconview.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
-        self.iconview.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK,
-                                               self.TARGETS_IV,
-                                               Gdk.DragAction.COPY |
-                                               Gdk.DragAction.MOVE)
-        self.iconview.enable_model_drag_dest(self.TARGETS_IV,
-                                             Gdk.DragAction.COPY |
-                                             Gdk.DragAction.MOVE)
-        self.iconview.connect('drag_begin', self.iv_drag_begin)
-        self.iconview.connect('drag_data_get', self.iv_dnd_get_data)
-        self.iconview.connect('drag_data_received', self.iv_dnd_received_data)
-        self.iconview.connect('drag_data_delete', self.iv_dnd_data_delete)
-        self.iconview.connect('drag_motion', self.iv_dnd_motion)
-        self.iconview.connect('drag_leave', self.iv_dnd_leave_end)
-        self.iconview.connect('drag_end', self.iv_dnd_leave_end)
-        self.iconview.connect('button_press_event', self.iv_button_press_event)
-        self.iconview.connect('motion_notify_event', self.iv_motion)
-        self.iconview.connect('button_release_event', self.iv_button_release_event)
-        self.iconview.connect('style_updated', self.set_text_renderer_cell_height)
-        self.iconview.connect('key_press_event', self.iv_key_press_event)
-        self.iconview.connect('size_allocate', self.iv_size_allocate)
+        click_gesture = Gtk.GestureClick(button=0)
+        click_gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        click_gesture.connect('pressed', self.iv_button_pressed)
+        click_gesture.connect('released', self.iv_button_released)
+        click_gesture.connect('cancel', self.iv_button_cancel)
+        self.iconview.add_controller(click_gesture)
+        drag_source = Gtk.DragSource(actions=Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+        drag_source.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        drag_source.connect('prepare', self.iv_drag_prepare)
+        drag_source.connect('drag-begin', self.iv_drag_begin)
+        drag_source.connect('drag-end', self.iv_drag_end)
+        self.iconview.add_controller(drag_source)
+        drag_source.group(click_gesture)
+        # Accept nothing, only to let the iconview draw the drop location set with
+        # set_drag_dest_item(). Drops are handled by drop_target.
+        self.iconview.enable_model_drag_dest(Gdk.ContentFormats.new([]), Gdk.DragAction.COPY)
+        drop_target = Gtk.DropTargetAsync.new(
+            Gdk.ContentFormats.new([self.MODEL_ROW_EXTERN, self.TEXT_URI_LIST]),
+            Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+        drop_target.connect('drag-motion', self.iv_dnd_motion)
+        drop_target.connect('drag-leave', self.iv_dnd_leave_end)
+        drop_target.connect('drop', self.iv_dnd_drop)
+        self.iconview.add_controller(drop_target)
+        motion_controller = Gtk.EventControllerMotion()
+        # Also get the motion events of the button presses claimed by click_gesture
+        motion_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        motion_controller.connect('motion', self.iv_motion)
+        self.iconview.add_controller(motion_controller)
+        key_controller = Gtk.EventControllerKey()
+        key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_controller.connect('key-pressed', self.iv_key_press_event)
+        self.iconview.add_controller(key_controller)
+        self.iconview.connect('realize', self.set_text_renderer_cell_height)
 
-        self.sw.add(self.iconview)
+        self.sw.set_child(self.iconview)
 
         # Status bar to the left
         self.status_bar = self.uiXML.get_object('statusbar')
@@ -841,49 +878,48 @@ class PdfArranger(Gtk.Application):
         self.status_bar2 = self.uiXML.get_object('statusbar2')
 
         # Vertical scrollbar
-        vscrollbar = self.sw.get_vscrollbar()
-        vscrollbar.connect('value_changed', self.vscrollbar_value_changed)
-        vscrollbar.props.adjustment.step_increment = 75
+        vadjustment = self.sw.get_vadjustment()
+        vadjustment.connect('value_changed', self.vscrollbar_value_changed)
+        vadjustment.props.step_increment = 75
 
         searchbar = self.uiXML.get_object('searchbar')
         args = (self.window, self.iconview, self.pdfqueue,
                 self.show_find_results, self.clear_find_results)
         self.searchbar_widget = SearchBarWidget(*args)
-        searchbar.pack_start(self.searchbar_widget, True, True, 0)
+        self.searchbar_widget.set_hexpand(True)
+        searchbar.append(self.searchbar_widget)
 
-        self.window.show_all()
+        self.window.present()
 
-        # Change iconview color background
-        style_context_sw = self.sw.get_style_context()
-        color_selected = self.iconview.get_style_context() \
-            .get_background_color(Gtk.StateFlags.SELECTED)
-        color_prelight = color_selected.copy()
-        color_prelight.alpha = 0.3
-        for state in (Gtk.StateFlags.NORMAL, Gtk.StateFlags.ACTIVE):
-            self.iconview.override_background_color(
-                state, style_context_sw.get_background_color(state))
-        self.iconview.override_background_color(Gtk.StateFlags.SELECTED,
-                                                color_selected)
-        self.iconview.override_background_color(Gtk.StateFlags.PRELIGHT,
-                                                color_prelight)
-
-        # Set cursor look and hide overshoot gradient
+        # Set iconview background and cursor look and hide overshoot gradient
         style_provider = Gtk.CssProvider()
         css_data = """
         iconview {
+            background-color: transparent;
+        }
+        iconview.cell:hover {
+            background-color: alpha(@theme_selected_bg_color, 0.3);
+        }
+        iconview.cell:selected {
+            background-color: @theme_selected_bg_color;
+        }
+        iconview.cell {
             outline-color: alpha(currentColor, 0.8);
             outline-style: dashed;
             outline-offset: -2px;
             outline-width: 2px;
-            -gtk-outline-radius: 2px;
         }
         scrolledwindow overshoot {
             background: none;
         }
         """
-        style_provider.load_from_data(bytes(css_data.encode()))
-        Gtk.StyleContext.add_provider_for_screen(
-            Gdk.Screen.get_default(),
+        if hasattr(style_provider, 'load_from_string'):
+            style_provider.load_from_string(css_data)
+        else:
+            # GTK < 4.12 takes only the data as bytes
+            style_provider.load_from_data(css_data.encode())
+        Gtk.StyleContext.add_provider_for_display(
+            display,
             style_provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
@@ -1044,18 +1080,19 @@ class PdfArranger(Gtk.Application):
                     self._th().model_lock.release()
         return __RenderLock(self)
 
-    def vscrollbar_value_changed(self, _vscrollbar):
+    def vscrollbar_value_changed(self, _vadjustment):
         """Render when vertical scrollbar value has changed."""
         self.silent_render()
 
-    def window_configure_event(self, _window, event):
+    def window_configure_event(self, _window, _param=None):
         """Handle window size changes."""
-        if self.window_width_old not in [0, event.width] and len(self.model) > 0:
+        width = self.window.get_default_size()[0]
+        if self.window_width_old not in [0, width] and len(self.model) > 0:
             if self.set_iv_visible_id:
                 GObject.source_remove(self.set_iv_visible_id)
             self.set_iv_visible_id = GObject.timeout_add(500, self.set_iconview_visible)
             self.iconview.set_visible(False)
-        self.window_width_old = event.width
+        self.window_width_old = width
         if len(self.model) > 1: # Don't trigger extra render after first page is inserted
             self.silent_render()
 
@@ -1125,8 +1162,6 @@ class PdfArranger(Gtk.Application):
         if is_preview:
             page.preview = thumbnail
         self.redraw_cell(path)
-        ac = self.iconview.get_accessible().ref_accessible_child(path.get_indices()[0])
-        ac.set_description(page.description)
 
     def redraw_cell(self, path):
         """Trigger a cell redraw by toggling selection."""
@@ -1164,10 +1199,7 @@ class PdfArranger(Gtk.Application):
         """Hide horizontal scrollbar when not needed."""
         sw_hadj = self.sw.get_hadjustment()
         hscrollbar = self.sw.get_hscrollbar()
-        if sw_hadj.get_upper() <= self.sw.get_allocated_width():
-            hscrollbar.hide()
-        else:
-            hscrollbar.show()
+        hscrollbar.set_visible(sw_hadj.get_upper() > self.sw.get_allocated_width())
 
     def update_iconview_geometry(self):
         """Set iconview cell size, margins, number of columns and spacing."""
@@ -1220,7 +1252,7 @@ class PdfArranger(Gtk.Application):
             self.vadj_percent = None
         return None
 
-    def iv_size_allocate(self, _iconview, _allocation):
+    def iv_size_allocate(self, _iconview, _width, _height):
         self.hide_horizontal_scrollbar()
         self.set_adjustment_limits()
         if self.vadj_percent is not None and not self.zoom_fit:
@@ -1230,32 +1262,37 @@ class PdfArranger(Gtk.Application):
             self.scroll_path = None
 
     def set_adjustment_limits(self):
-        hscrollbar = self.sw.get_hscrollbar()
-        vscrollbar = self.sw.get_vscrollbar()
+        hadjustment = self.sw.get_hadjustment()
+        vadjustment = self.sw.get_vadjustment()
         if len(self.model) == 0:
             # Hide scrollbars https://gitlab.gnome.org/GNOME/gtk/-/issues/4370 ?
-            hscrollbar.set_range(0, 0)
-            vscrollbar.set_range(0, 0)
+            hadjustment.set_lower(0)
+            hadjustment.set_upper(0)
+            vadjustment.set_lower(0)
+            vadjustment.set_upper(0)
         else:
             # Remove margins at top and bottom of iconview
             lower_limit = self.iconview.get_margin() - 6
-            upper_limit = vscrollbar.props.adjustment.get_upper() - lower_limit
-            vscrollbar.set_range(lower_limit, upper_limit)
+            upper_limit = vadjustment.get_upper() - lower_limit
+            vadjustment.set_lower(lower_limit)
+            vadjustment.set_upper(upper_limit)
 
     def confirm_dialog(self, msg, action):
         """A dialog for confirmation of an action."""
-        d = Gtk.MessageDialog(self.window, 0, Gtk.MessageType.WARNING, Gtk.ButtonsType.NONE, msg)
+        d = Gtk.MessageDialog(transient_for=self.window, message_type=Gtk.MessageType.WARNING,
+                              buttons=Gtk.ButtonsType.NONE, text=msg)
         d.add_buttons(action, 1, _('_Cancel'), 2)
-        response = d.run()
+        response = dialog_run(d)
         d.destroy()
         return response == 1
 
     def save_changes_dialog(self, msg):
         """A dialog which ask if changes should be saved."""
-        d = Gtk.MessageDialog(self.window, 0, Gtk.MessageType.WARNING, Gtk.ButtonsType.NONE, msg)
-        d.format_secondary_markup(_("Your changes will be lost if you don’t save them."))
+        d = Gtk.MessageDialog(transient_for=self.window, message_type=Gtk.MessageType.WARNING,
+                              buttons=Gtk.ButtonsType.NONE, text=msg, secondary_use_markup=True,
+                              secondary_text=_("Your changes will be lost if you don’t save them."))
         d.add_buttons(_('Do_n’t Save'), 1, _('_Cancel'), 2, _('_Save'), 3)
-        response = d.run()
+        response = dialog_run(d)
         d.destroy()
         return response
 
@@ -1343,7 +1380,7 @@ class PdfArranger(Gtk.Application):
         self.pdfqueue.clear()
         gc.collect()
         if self.config.save_window_geometry():
-            self.config.set_window_size(self.window.get_size())
+            self.config.set_window_size(self.window.get_default_size())
             self.config.set_maximized(self.window.is_maximized())
             self.config.set_zoom_level(round(self.zoom_level))
         self.config.save()
@@ -1378,14 +1415,13 @@ class PdfArranger(Gtk.Application):
                                         action=Gtk.FileChooserAction.SAVE,
                                         accept_label=_("_Save"),
                                         cancel_label=_("_Cancel"))
-        chooser.set_do_overwrite_confirmation(True)
         if len(self.pdfqueue) > 0:
             f = self.save_file or self.pdfqueue[0].filename
             f_dir, basename = os.path.split(f)
             tempdir = f_dir.startswith(tempfile.gettempdir()) and f_dir.endswith(DOMAIN)
             if exportmode == 'ALL_TO_SINGLE':
                 if f.endswith(".pdf") and not tempdir:
-                    chooser.set_current_folder(f_dir)
+                    chooser.set_current_folder(Gio.File.new_for_path(f_dir))
                     chooser.set_current_name(basename)
             else:
                 shortname, _ext = os.path.splitext(basename)
@@ -1401,7 +1437,7 @@ class PdfArranger(Gtk.Application):
                 f += ext
                 f = self.get_cnt_filename(f)
                 chooser.set_current_name(f)  # Set name to new file
-                chooser.set_current_folder(self.export_directory)
+                chooser.set_current_folder(Gio.File.new_for_path(self.export_directory))
         if exportmode == 'SELECTED_TO_PNG':
             filter_list = self.__create_filters(['png', 'all'])
         elif exportmode == 'SELECTED_TO_JPG':
@@ -1411,8 +1447,8 @@ class PdfArranger(Gtk.Application):
         for f in filter_list[1:]:
             chooser.add_filter(f)
 
-        response = chooser.run()
-        file_out = chooser.get_filename()
+        response = dialog_run(chooser)
+        file_out = chooser.get_file().get_path() if chooser.get_file() else None
         chooser.destroy()
         if response == Gtk.ResponseType.ACCEPT:
             root, ext = os.path.splitext(file_out)
@@ -1447,7 +1483,7 @@ class PdfArranger(Gtk.Application):
                                         accept_label=_("_Open"),
                                         cancel_label=_("_Cancel"))
         if self.import_directory is not None:
-            chooser.set_current_folder(self.import_directory)
+            chooser.set_current_folder(Gio.File.new_for_path(self.import_directory))
         chooser.set_select_multiple(True)
         file_type_list = ['all', 'pdf']
         if len(img2pdf_supported_img) > 0:
@@ -1456,7 +1492,12 @@ class PdfArranger(Gtk.Application):
         for f in filter_list:
             chooser.add_filter(f)
 
-        return chooser.run(), chooser
+        return dialog_run(chooser), chooser
+
+    @staticmethod
+    def get_chooser_filenames(chooser):
+        """Return the paths of the files selected in a file chooser"""
+        return [f.get_path() for f in chooser.get_files()]
 
     def on_action_new(self, _action=None, _param=None, _unknown=None, filenames=None):
         """Start a new instance."""
@@ -1491,10 +1532,10 @@ class PdfArranger(Gtk.Application):
 
         if response == Gtk.ResponseType.ACCEPT:
             if len(self.pdfqueue) > 0 or len(self.metadata) > 0:
-                self.on_action_new(filenames=chooser.get_filenames())
+                self.on_action_new(filenames=self.get_chooser_filenames(chooser))
             else:
                 adder = PageAdder(self)
-                filenames = chooser.get_filenames()
+                filenames = self.get_chooser_filenames(chooser)
                 filenames = reversed(filenames) if os.name == 'nt' else filenames
                 for filename in filenames:
                     added = adder.addpages(filename)
@@ -1556,22 +1597,20 @@ class PdfArranger(Gtk.Application):
 
     def save_warning_dialog(self, msg):
         d = Gtk.MessageDialog(
-            type=Gtk.MessageType.WARNING,
-            parent=self.window,
+            message_type=Gtk.MessageType.WARNING,
+            transient_for=self.window,
             text=_("Saving produced some warnings"),
             secondary_text=_("Despite the warnings the document(s) should have no visible issues."),
             buttons=Gtk.ButtonsType.OK
             )
-        sw = Gtk.ScrolledWindow(margin=6)
-        label = Gtk.Label(msg, wrap=True, margin=6, xalign=0.0, selectable=True)
-        sw.add(label)
-        d.vbox.pack_start(sw, False, False, 0)
-        cb = Gtk.CheckButton(_("Don't show warnings when saving again."), margin=6, can_focus=False)
-        d.vbox.pack_start(cb, False, False, 0)
-        d.show_all()
-        sw.set_min_content_height(min(150, label.get_allocated_height()))
-        cb.set_can_focus(True)
-        d.run()
+        sw = Gtk.ScrolledWindow(propagate_natural_height=True, max_content_height=150,
+                                **margins(6))
+        label = Gtk.Label(label=msg, wrap=True, xalign=0.0, selectable=True, **margins(6))
+        sw.set_child(label)
+        box_pack_start(d.get_content_area(), sw, False, False, 0)
+        cb = Gtk.CheckButton(label=_("Don't show warnings when saving again."), **margins(6))
+        box_pack_start(d.get_content_area(), cb, False, False, 0)
+        dialog_run(d)
         self.config.set_show_save_warnings(not cb.get_active())
         d.destroy()
 
@@ -1616,16 +1655,16 @@ class PdfArranger(Gtk.Application):
         ctxt_id = self.status_bar2.get_context_id("saving")
         if enable:
             self.status_bar2.push(ctxt_id, message)
-            cursor = Gdk.Cursor.new_from_name(Gdk.Display.get_default(), 'wait')
+            cursor = 'wait'
             self.quit_rendering()
         else:
             self.status_bar2.remove_all(ctxt_id)
-            cursor = Gdk.Cursor.new_from_name(Gdk.Display.get_default(), 'default')
+            cursor = 'default'
             self.window_focus_in_out_event()
             self.iv_selection_changed()
             self.silent_render()
             self.iconview.grab_focus()
-        self.iconview.get_window().set_cursor(cursor)
+        self.iconview.set_cursor_from_name(cursor)
 
     def choose_export_selection_pdf_name(self, _action, mode, _unknown):
         exportmodes = {0: 'ALL_TO_SINGLE',
@@ -1652,7 +1691,7 @@ class PdfArranger(Gtk.Application):
 
         if response == Gtk.ResponseType.ACCEPT:
             adder = PageAdder(self)
-            filenames = chooser.get_filenames()
+            filenames = self.get_chooser_filenames(chooser)
             filenames = reversed(filenames) if os.name == 'nt' else filenames
             load_password = (len(self.pdfqueue) == 0) and self.password is None
             for filename in filenames:
@@ -1794,14 +1833,14 @@ class PdfArranger(Gtk.Application):
     def on_action_cut(self, _action, _param, _unknown):
         """Cut selected pages to clipboard."""
         data = self.copy_pages()
-        self.clipboard.set_text('pdfarranger-clipboard\n' + data, -1)
+        self.clipboard.set('pdfarranger-clipboard\n' + data)
         self.clear_selected()
         self.window.lookup_action("paste").set_enabled(True)
 
     def on_action_copy(self, _action, _param, _unknown):
         """Copy selected pages to clipboard."""
         data = self.copy_pages()
-        self.clipboard.set_text('pdfarranger-clipboard\n' + data, -1)
+        self.clipboard.set('pdfarranger-clipboard\n' + data)
         self.window.lookup_action("paste").set_enabled(True)
 
     def on_action_paste(self, _action, mode, _unknown):
@@ -1965,18 +2004,20 @@ class PdfArranger(Gtk.Application):
         If an image is found it is stored as a temporary png file.
         If id "pdfarranger-clipboard" is found pages is expected to be in clipboard, else file paths.
         """
-        if len(img2pdf_supported_img) > 0 and self.clipboard.wait_is_image_available():
+        if len(img2pdf_supported_img) > 0 and self.clipboard_has(Gdk.Texture):
             data_is_filepaths = True
-            image = self.clipboard.wait_for_image()
+            image = wait_async(lambda c, cb: self.clipboard.read_texture_async(c, cb),
+                               lambda c, r: c.read_texture_finish(r))
             if image is None:
                 data = ''
             else:
                 fd, filename = tempfile.mkstemp(suffix=".png", dir=self.tmp_dir)
                 os.close(fd)
-                image.savev(filename, "png", [], [])
+                image.save_to_png(filename)
                 data = [filename]
         else:
-            data = self.clipboard.wait_for_text()
+            data = wait_async(lambda c, cb: self.clipboard.read_text_async(c, cb),
+                              lambda c, r: c.read_text_finish(r))
             if not data:
                 data = ''
 
@@ -2018,6 +2059,12 @@ class PdfArranger(Gtk.Application):
                         break
 
         return data, data_is_filepaths
+
+    def clipboard_has(self, gtype):
+        """Check if the clipboard content can be provided as gtype"""
+        formats = self.clipboard.get_formats().union_deserialize_gtypes()
+        gtype = getattr(gtype, '__gtype__', gtype)
+        return any(t.is_a(gtype) for t in formats.get_gtypes())
 
     @staticmethod
     def deserialize(data):
@@ -2124,11 +2171,11 @@ class PdfArranger(Gtk.Application):
                 return
             if nimages > 1:
                 d = Gtk.MessageDialog(
-                    parent=self.window,
+                    transient_for=self.window,
                     text=_('The page has several images. Use "Explode into Images" first."'),
                     buttons=Gtk.ButtonsType.OK
                     )
-                d.run()
+                dialog_run(d)
                 d.destroy()
                 return
             im = self.get_images_in_page(page)
@@ -2136,15 +2183,16 @@ class PdfArranger(Gtk.Application):
                 return
             pixbuf = Gdk.pixbuf_get_from_surface(im[0], 0, 0, im[0].get_width(), im[0].get_height())
             if pixbuf is not None:
-                self.clipboard.set_image(pixbuf)
+                self.clipboard.set(Gdk.Texture.new_for_pixbuf(pixbuf))
         elif option.get_int32() == 1:  # Text
             text = self.get_text_in_page(page)
-            self.clipboard.set_text(text, -1)
+            self.clipboard.set(text)
 
     @staticmethod
     def process_pending_events():
-        while Gtk.events_pending():
-            Gtk.main_iteration()
+        context = GLib.MainContext.default()
+        while context.pending():
+            context.iteration(False)
 
     def on_action_explode_into_images(self, _action, _param, _unknown):
         """Add all images in selected pages as new pages."""
@@ -2218,34 +2266,29 @@ class PdfArranger(Gtk.Application):
             self.range_select_dialog()
         self.iv_selection_changed()
 
-    @staticmethod
-    def iv_drag_begin(iconview, context):
-        """Sets custom drag icon."""
-        selected_count = len(iconview.get_selected_items())
-        stock_icon = "gtk-dnd-multiple" if selected_count > 1 else "gtk-dnd"
-        iconview.stop_emission('drag_begin')
-        Gtk.drag_set_icon_name(context, stock_icon, 16, 16)
+    def iv_drag_prepare(self, _drag_source, x, y):
+        """Provide the selected pages as content of a drag and drop operation."""
+        path = self.iconview.get_path_at_pos(*widget_to_bin_coords(self.iconview, x, y))
+        if path is None or not self.iconview.path_is_selected(path):
+            return None
+        self.target_is_intern = False
+        selection = self.iconview.get_selected_items()
+        selection.sort(key=lambda x: x.get_indices()[0])
+        self.drag_indices = [str(path[0]) for path in selection]
+        data = self.copy_pages(add_hash=False)
+        return Gdk.ContentProvider.new_for_bytes(self.MODEL_ROW_EXTERN,
+                                                 GLib.Bytes.new(data.encode()))
 
-    def iv_dnd_get_data(self, _iconview, _context,
-                        selection_data, _target_id, _etime):
-        """Handles requests for data by drag and drop in iconview"""
+    def iv_drag_begin(self, _drag_source, _drag):
+        """A drag and drop operation started."""
+        self.pressed_button = None
 
-        target = str(selection_data.get_target())
-        if target == 'MODEL_ROW_INTERN':
-            self.target_is_intern = True
-            selection = self.iconview.get_selected_items()
-            selection.sort(key=lambda x: x.get_indices()[0])
-            data = []
-            for path in selection:
-                data.append(str(path[0]))
-            if data:
-                data = '\n;\n'.join(data)
-        elif target == 'MODEL_ROW_EXTERN':
-            self.target_is_intern = False
-            data = self.copy_pages(add_hash=False)
-        else:
-            return
-        selection_data.set(selection_data.get_target(), 8, data.encode())
+    def iv_drag_end(self, _drag_source, _drag, delete_data):
+        """A drag and drop operation ended."""
+        self.iv_dnd_leave_end()
+        if delete_data:
+            self.iv_dnd_data_delete()
+        self.drag_indices = None
 
     @staticmethod
     def _is_noop_move(data, ref_to, before):
@@ -2256,16 +2299,56 @@ class PdfArranger(Gtk.Application):
         continuous = len(indices) == indices[-1] - indices[0] + 1
         return continuous and indices[0] <= insert_pos <= indices[-1] + 1
 
-    def iv_dnd_received_data(self, iconview, context, _x, _y,
-                             selection_data, _target_id, etime):
-        """Handles received data by drag and drop in iconview"""
+    def iv_dnd_drop(self, _drop_target, drop, _x, _y):
+        """Handles a drop in the iconview"""
+        self.iv_dnd_leave_end()
+        formats = drop.get_formats()
+        if formats.contain_mime_type(self.MODEL_ROW_EXTERN):
+            if drop.get_drag() is not None and self.drag_indices is not None:
+                # Pages from this pdfarranger instance
+                self.target_is_intern = True
+                action = self.iv_dnd_received_data('MODEL_ROW_INTERN', self.drag_indices,
+                                                   drop.get_actions())
+                drop.finish(action)
+            else:
+                drop.read_async([self.MODEL_ROW_EXTERN], GLib.PRIORITY_DEFAULT, None,
+                                self.iv_dnd_read_ready)
+        else:
+            drop.read_value_async(Gdk.FileList, GLib.PRIORITY_DEFAULT, None,
+                                  self.sw_dnd_read_ready)
+        return True
 
-        model = iconview.get_model()
-        data = selection_data.get_data()
-        if not data:
+    def iv_dnd_read_ready(self, drop, result):
+        """Pages from an other pdfarranger instance can be read"""
+        try:
+            stream = drop.read_finish(result)[0]
+        except GLib.Error:
+            drop.finish(0)
             return
+        output = Gio.MemoryOutputStream.new_resizable()
+        flags = Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET
+        output.splice_async(stream, flags, GLib.PRIORITY_DEFAULT, None,
+                            self.iv_dnd_splice_ready, drop)
+
+    def iv_dnd_splice_ready(self, output, result, drop):
+        try:
+            output.splice_finish(result)
+            data = output.steal_as_bytes().get_data().decode().split('\n;\n')
+        except GLib.Error:
+            drop.finish(0)
+            return
+        action = self.iv_dnd_received_data('MODEL_ROW_EXTERN', data, drop.get_actions())
+        drop.finish(action)
+
+    def iv_dnd_received_data(self, target, data, actions):
+        """Handles received data by drag and drop in iconview
+
+        Return the drag and drop action which was performed.
+        """
+        model = self.iconview.get_model()
+        if not data:
+            return 0
         load_password = (len(self.pdfqueue) == 0) and self.password is None
-        data = data.decode().split('\n;\n')
         if self.drag_path and len(model) > 0:
             ref_to = Gtk.TreeRowReference.new(model, self.drag_path)
         else:
@@ -2274,15 +2357,15 @@ class PdfArranger(Gtk.Application):
             before = self.drag_pos == Gtk.IconViewDropPosition.DROP_LEFT
         else:
             before = self.drag_pos == Gtk.IconViewDropPosition.DROP_RIGHT
-        target = selection_data.get_target().name()
+        move = self.drag_action_is_move(actions)
+        action = Gdk.DragAction.MOVE if move else Gdk.DragAction.COPY
         if target == 'MODEL_ROW_INTERN':
-            move = context.get_selected_action() & Gdk.DragAction.MOVE
             if move and ref_to and self._is_noop_move(data, ref_to, before):
-                return
+                return action
             self.undomanager.commit("Move" if move else "Copy")
             self.set_unsaved(True)
             data.sort(key=int, reverse=not before)
-            ref_from_list = [Gtk.TreeRowReference.new(model, Gtk.TreePath(p))
+            ref_from_list = [Gtk.TreeRowReference.new(model, Gtk.TreePath(int(p)))
                              for p in data]
             iter_to = self.model.get_iter(ref_to.get_path())
             with self.render_lock():
@@ -2294,7 +2377,7 @@ class PdfArranger(Gtk.Application):
                     else:
                         it = model.insert_after(iter_to, [page, page.description])
                     path = model.get_path(it)
-                    iconview.select_path(path)
+                    self.iconview.select_path(path)
                 if move:
                     for ref_from in ref_from_list:
                         model.remove(model.get_iter(ref_from.get_path()))
@@ -2304,19 +2387,17 @@ class PdfArranger(Gtk.Application):
         elif target == 'MODEL_ROW_EXTERN':
             data = self.deserialize(data)
             changed = self.paste_pages(data, before, ref_to, select_added=True)
-            if changed and context.get_selected_action() & Gdk.DragAction.MOVE:
-                context.finish(True, True, etime)
+            if not changed:
+                action = Gdk.DragAction.COPY
 
         if load_password:
             self.set_password_from_input_files()
+        return action
 
-    def iv_dnd_data_delete(self, _widget, _context):
+    def iv_dnd_data_delete(self):
         """Delete pages from a pdfarranger instance after they have
         been moved to another instance."""
-        if self.target_is_intern and os.name == 'nt':
-            # Workaround for windows
-            # On Windows this method is in some situations triggered even for drag & drop
-            # within the same pdfarranger instance
+        if self.target_is_intern:
             return
         selection = self.iconview.get_selected_items()
         self.undomanager.commit("Move")
@@ -2332,33 +2413,38 @@ class PdfArranger(Gtk.Application):
         GObject.idle_add(self.render)
         malloc_trim()
 
-    def iv_dnd_motion(self, iconview, context, x, y, etime):
-        """Handles drag motion: autoscroll, select move or copy, select drag cursor location."""
-        # Block dnd when a modal dialog is open
-        for w in self.window.list_toplevels():
-            if w.get_modal():
-                iconview.stop_emission('drag_motion')
-                return Gdk.EVENT_PROPAGATE
+    @staticmethod
+    def drag_action_is_move(actions):
+        """Select move or copy dragAction"""
+        drag_move_posix = os.name == 'posix' and actions & Gdk.DragAction.MOVE
+        drag_move_nt = os.name == 'nt' and not is_ctrl_pressed()
+        return bool(drag_move_posix or drag_move_nt)
 
-        x, y = iconview.convert_widget_to_bin_window_coords(x, y)
+    def iv_dnd_motion(self, _drop_target, drop, x, y):
+        """Handles drag motion: autoscroll, select move or copy, select drag cursor location."""
+        iconview = self.iconview
+        # Block dnd when a modal dialog is open
+        for w in Gtk.Window.list_toplevels():
+            if w.get_visible() and w.get_modal():
+                return 0
+
+        x, y = widget_to_bin_coords(iconview, x, y)
 
         # Auto-scroll when drag up/down
         self.iv_autoscroll(x, y, autoscroll_area=40)
 
         # Select move or copy dragAction
-        drag_move_posix = os.name == 'posix' and context.get_actions() & Gdk.DragAction.MOVE
-        drag_move_nt = os.name == 'nt' and not is_ctrl_pressed()
-        if drag_move_posix or drag_move_nt:
-            Gdk.drag_status(context, Gdk.DragAction.MOVE, etime)
+        if self.drag_action_is_move(drop.get_actions()):
+            action = Gdk.DragAction.MOVE
         else:
-            Gdk.drag_status(context, Gdk.DragAction.COPY, etime)
+            action = Gdk.DragAction.COPY
 
         # By default 5 drag & drop positions are possible: into, left, right, above and below.
         # We override default behaviour and only allow drag & drop to left or right.
-        # When drag location is a valid drop location True is returned.
+        # When drag location is a valid drop location the action is returned.
         model = iconview.get_model()
         if len(model) == 0:
-            return Gdk.EVENT_STOP
+            return action
         cell_width, _cell_height = self.cellthmb.get_fixed_size()
         row_distance = iconview.get_row_spacing() + 2 * iconview.get_item_padding()
         column_distance = iconview.get_column_spacing() + 2 * iconview.get_item_padding()
@@ -2384,7 +2470,7 @@ class PdfArranger(Gtk.Application):
             elif path == iconview.get_path_at_pos(x_s - cell_width * 0.6, y_s):
                 self.drag_pos = Gtk.IconViewDropPosition.DROP_RIGHT
         elif search_pos == 'Left-Above' and iconview.get_drag_dest_item()[0]:
-            return Gdk.EVENT_STOP
+            return action
         elif not path or (path == model[-1].path and x_s < x):
             self.drag_path = model[-1].path
             if self.iconview.get_direction() == Gtk.TextDirection.LTR:
@@ -2392,10 +2478,9 @@ class PdfArranger(Gtk.Application):
             else:
                 self.drag_pos = Gtk.IconViewDropPosition.DROP_LEFT
         else:
-            iconview.stop_emission('drag_motion')
-            return Gdk.EVENT_PROPAGATE
+            return 0
         iconview.set_drag_dest_item(self.drag_path, self.drag_pos)
-        return Gdk.EVENT_STOP
+        return action
 
     def iv_autoscroll(self, x, y, autoscroll_area):
         """Iconview auto-scrolling."""
@@ -2410,9 +2495,10 @@ class PdfArranger(Gtk.Application):
             GObject.source_remove(self.iv_auto_scroll_timer)
             self.iv_auto_scroll_timer = None
 
-    def iv_dnd_leave_end(self, _widget, _context, _ignored=None):
+    def iv_dnd_leave_end(self, *_args):
         """Ends the auto-scroll during DND"""
 
+        self.iconview.set_drag_dest_item(None, Gtk.IconViewDropPosition.NO_DROP)
         if self.iv_auto_scroll_timer:
             GObject.source_remove(self.iv_auto_scroll_timer)
             self.iv_auto_scroll_timer = None
@@ -2429,21 +2515,12 @@ class PdfArranger(Gtk.Application):
                 self.iv_selection_changed()
         return True  # call me again
 
-    def iv_motion(self, iconview, event):
+    def iv_motion(self, controller, x, y):
         """Manages mouse movement on the iconview."""
+        event = ControllerEvent(controller, *widget_to_bin_coords(self.iconview, x, y))
         # Pan the view when pressing mouse wheel and moving mouse
         if event.state & Gdk.ModifierType.BUTTON2_MASK:
             self.iv_pan_view.motion(event)
-
-        # Detect drag and drop events
-        if self.pressed_button:
-            if iconview.drag_check_threshold(self.pressed_button.x,
-                                             self.pressed_button.y,
-                                             event.x, event.y):
-                iconview.drag_begin_with_coordinates(Gtk.TargetList.new(self.TARGETS_IV),
-                                                     Gdk.DragAction.COPY | Gdk.DragAction.MOVE,
-                                                     self.pressed_button.button, event, -1, -1)
-                self.pressed_button = None
 
         # Drag-select when clicking between items and dragging mouse
         if event.state & Gdk.ModifierType.BUTTON1_MASK and self.iv_drag_select.click_location:
@@ -2453,11 +2530,10 @@ class PdfArranger(Gtk.Application):
                 if changed:
                     self.iv_selection_changed()
 
-    def iv_button_release_event(self, iconview, event):
+    def iv_button_released(self, gesture, _n_press, x, y):
         """Manages mouse releases on the iconview"""
-        if self.end_rubberbanding:
-            self.end_rubberbanding = False
-            return
+        event = ControllerEvent(gesture, *widget_to_bin_coords(self.iconview, x, y))
+        iconview = self.iconview
         self.iv_drag_select.end()
         self.iv_pan_view.end()
 
@@ -2482,12 +2558,27 @@ class PdfArranger(Gtk.Application):
             GObject.source_remove(self.iv_auto_scroll_timer)
             self.iv_auto_scroll_timer = None
 
-    def iv_button_press_event(self, iconview, event):
+    def iv_button_cancel(self, _gesture, _sequence):
+        """The click gesture was cancelled e.g. because a drag and drop started"""
+        self.iv_drag_select.end()
+        self.iv_pan_view.end()
+        if self.iv_auto_scroll_timer:
+            GObject.source_remove(self.iv_auto_scroll_timer)
+            self.iv_auto_scroll_timer = None
+
+    def iv_button_pressed(self, gesture, n_press, x, y):
+        """Manages mouse clicks on the iconview"""
+        event = ControllerEvent(gesture, *widget_to_bin_coords(self.iconview, x, y), n_press)
+        if self.iv_button_press_event(self.iconview, event, x, y) == Gdk.EVENT_STOP:
+            # Prevent the default iconview handling i.e. (de-)selection or rubberbanding
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    def iv_button_press_event(self, iconview, event, widget_x, widget_y):
         """Manages mouse clicks on the iconview"""
         GObject.timeout_add(0, self.iv_selection_changed)
         iconview.grab_focus()
         # Switch between zoom_fit and zoom_set on double-click
-        if event.button == 1 and event.type == Gdk.EventType._2BUTTON_PRESS and self.click_path:
+        if event.button == 1 and event.n_press == 2 and self.click_path:
             self.pressed_button = None
             multiple_pages = event.state & Gdk.ModifierType.SHIFT_MASK
             self.on_action_zoom_fit(option=int(multiple_pages))
@@ -2496,6 +2587,7 @@ class PdfArranger(Gtk.Application):
         # Change to 'move' cursor when pressing mouse wheel
         if event.button == 2:
             self.iv_pan_view.click(event)
+            return Gdk.EVENT_STOP
 
         click_path_old = self.click_path
         self.click_path = iconview.get_path_at_pos(event.x, event.y)
@@ -2550,25 +2642,23 @@ class PdfArranger(Gtk.Application):
                     iconview.select_path(self.click_path)
             else:
                 iconview.unselect_all()
-            self.popup.popup(None, None, None, None, event.button, event.time)
+            self.popup_menu(widget_x, widget_y)
             return Gdk.EVENT_STOP
 
         # Go into drag-select mode if clicked between items
         if not self.click_path:
             if event.button == 1:
                 self.iv_drag_select.click(event)
-            if event.state & Gdk.ModifierType.SHIFT_MASK:
-                return Gdk.EVENT_STOP  # Don't deselect all
-
-            # Let iconview hide cursor. Then stop rubberbanding with the release event
-            self.end_rubberbanding = True
-            release_event = event.copy()
-            release_event.type = Gdk.EventType.BUTTON_RELEASE
-            release_event.put()
+            if not event.state & (Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK):
+                iconview.unselect_all()
+            # Prevent iconview rubberbanding
+            return Gdk.EVENT_STOP
         return Gdk.EVENT_PROPAGATE
 
-    def iv_key_press_event(self, iconview, event):
+    def iv_key_press_event(self, controller, keyval, _keycode, _state):
         """Manages keyboard press events on the iconview."""
+        iconview = self.iconview
+        event = ControllerEvent(controller, keyval=keyval)
         if event.state & Gdk.ModifierType.BUTTON1_MASK:
             return Gdk.EVENT_STOP
         if event.keyval in [Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Left, Gdk.KEY_Right,
@@ -2579,9 +2669,18 @@ class PdfArranger(Gtk.Application):
             self.iv_selection_changed(move_cursor_event=True)
             return Gdk.EVENT_STOP
         if self.config.is_popup_key_event(event):
-            self.popup.popup(None, None, None, None, 0, event.time)
+            self.popup_menu(*self.get_popup_position())
             return Gdk.EVENT_STOP
         return Gdk.EVENT_PROPAGATE
+
+    def get_popup_position(self):
+        """Position of the context menu when opened with the keyboard"""
+        selection = self.iconview.get_selected_items()
+        if len(selection) == 0:
+            return self.iconview.get_width() / 2, self.iconview.get_height() / 2
+        selection.sort(key=lambda x: x.get_indices()[0])
+        rect = self.iconview.get_cell_rect(selection[-1])[1]
+        return rect.x + rect.width / 2, rect.y + rect.height / 2
 
     def iv_selection_changed(self, move_cursor_event=False):
         selection = self.iconview.get_selected_items()
@@ -2617,16 +2716,25 @@ class PdfArranger(Gtk.Application):
     def window_focus_in_out_event(self, _widget=None, _event=None):
         """Keyboard focus enter or leave window."""
         # Enable or disable paste actions based on clipboard content
-        text = self.clipboard.wait_is_text_available()
-        image = len(img2pdf_supported_img) > 0 and self.clipboard.wait_is_image_available()
+        text = self.clipboard_has(GObject.TYPE_STRING)
+        image = len(img2pdf_supported_img) > 0 and self.clipboard_has(Gdk.Texture)
         if self.window.lookup_action("paste"):  # Prevent error when closing with Alt+F4
             if self.sw.is_sensitive():
                 self.window.lookup_action("paste").set_enabled(text or image)
 
-    def sw_dnd_received_data(self, _scrolledwindow, _context, _x, _y,
-                             selection_data, target_id, _etime):
-        """Handles received data by drag and drop in scrolledwindow"""
-        if target_id == self.TEXT_URI_LIST:
+    def sw_dnd_read_ready(self, drop, result):
+        """Files dropped from an other application can be read"""
+        try:
+            files = drop.read_value_finish(result).get_files()
+        except GLib.Error:
+            drop.finish(0)
+            return
+        self.sw_dnd_received_data([f.get_path() for f in files if f.get_path()])
+        drop.finish(Gdk.DragAction.COPY)
+
+    def sw_dnd_received_data(self, filenames):
+        """Handles received files by drag and drop"""
+        if filenames:
             pageadder = PageAdder(self)
             load_password = (len(self.pdfqueue) == 0) and self.password is None
             model = self.iconview.get_model()
@@ -2636,8 +2744,7 @@ class PdfArranger(Gtk.Application):
             else:
                 before = self.drag_pos == Gtk.IconViewDropPosition.DROP_RIGHT
             pageadder.move(ref_to, before)
-            for uri in selection_data.get_uris():
-                filename = get_file_path_from_uri(uri)
+            for filename in filenames:
                 added = pageadder.addpages(filename)
                 if not added:
                     break
@@ -2647,30 +2754,18 @@ class PdfArranger(Gtk.Application):
                 self.set_password_from_input_files()
             self.iv_selection_changed()
 
-    def sw_button_press_event(self, _scrolledwindow, event):
-        """Unselects all items in iconview on mouse click in scrolledwindow"""
-        # TODO most likely unreachable code
-
-        if event.button == 1:
-            self.iconview.unselect_all()
-
-    def sw_scroll_event(self, _scrolledwindow, event):
+    def sw_scroll_event(self, controller, _dx, dy):
         """Manages mouse scroll events in scrolledwindow"""
+        event = ControllerEvent(controller)
         if event.state & Gdk.ModifierType.SHIFT_MASK:
             # Scroll horizontally
             return Gdk.EVENT_PROPAGATE
-        if event.direction == Gdk.ScrollDirection.SMOOTH:
-            dy = event.get_scroll_deltas()[2]
-        elif event.direction == Gdk.ScrollDirection.UP:
-            dy = -1
-        elif event.direction == Gdk.ScrollDirection.DOWN:
-            dy = 1
-        else:
+        if dy == 0:
             return Gdk.EVENT_PROPAGATE
         if event.state & Gdk.ModifierType.CONTROL_MASK:
             # Zoom
             self.zoom_set(self.zoom_level - dy)
-        elif event.state & Gdk.ModifierType.MOD1_MASK:
+        elif event.state & Gdk.ModifierType.ALT_MASK:
             self.scroll_iconview_one_row(up=dy<0)
         else:
             # Scroll. Also drag-select if mouse button is pressed
@@ -2678,7 +2773,7 @@ class PdfArranger(Gtk.Application):
             step = max(20, sw_vadj.get_step_increment()) * dy
             sw_vadj.set_value(sw_vadj.get_value() + step)
             if event.state & Gdk.ModifierType.BUTTON1_MASK:
-                changed = self.iv_drag_select.motion(event, step=step)
+                changed = self.iv_drag_select.motion(step=step)
                 if changed:
                     self.iv_selection_changed()
         return Gdk.EVENT_STOP
@@ -2694,7 +2789,7 @@ class PdfArranger(Gtk.Application):
         sw_vpos = sw_vadj.get_value()
         cell_rect = self.iconview.get_cell_rect(path)[1]
         cell_height = cell_rect.height
-        cell_y = self.iconview.convert_widget_to_bin_window_coords(cell_rect.x, cell_rect.y)[1]
+        cell_y = widget_to_bin_coords(self.iconview, cell_rect.x, cell_rect.y)[1]
         sw_height = self.sw.get_allocated_height()
         if up:
             sw_vpos = min(max(sw_vpos, cell_y + cell_height - sw_height), cell_y)
@@ -2803,10 +2898,10 @@ class PdfArranger(Gtk.Application):
         header_bar = self.uiXML.get_object('header_bar')
         if header_bar.get_visible():
             self.window.fullscreen()
-            header_bar.hide()
+            header_bar.set_visible(False)
         else:
             self.window.unfullscreen()
-            header_bar.show()
+            header_bar.set_visible(True)
 
     def scroll_to_selection(self, center=True):
         """Scroll iconview so that selection is in center of window."""
@@ -3239,12 +3334,12 @@ class PdfArranger(Gtk.Application):
         GObject.idle_add(self.render)
 
     def content_loss_warning(self):
-        d = Gtk.Dialog(_("Note"),
-            parent=self.window,
-            flags=Gtk.DialogFlags.MODAL,
-            buttons=(_("_OK"), Gtk.ResponseType.OK),
+        d = Gtk.Dialog(title=_("Note"),
+            transient_for=self.window,
+            modal=True,
             resizable=False
             )
+        d.add_buttons(_("_OK"), Gtk.ResponseType.OK)
         m1 = _("Note the limitations:")
         m2 = _("Cropping/hiding does not remove any content from the PDF file, it only hides it.")
         m3 = _("Outlines and links can be preserved only in certain cases.")
@@ -3252,13 +3347,12 @@ class PdfArranger(Gtk.Application):
         section = "#preserving-of-outlines-and-links"
         markup = (m1 + "\n\n" + m2 + "\n\n" + m3 + " " + _("For more info see") +
                   " " + '<a href="' + link + section + '">' + _("User Manual") + "</a>")
-        label = Gtk.Label(label=markup, use_markup=True, max_width_chars=50, wrap=True, margin=12)
-        cb = Gtk.CheckButton(_("Do not show this dialog again."), can_focus=False, margin=12)
-        d.vbox.pack_start(label, False, False, 6)
-        d.vbox.pack_start(cb, False, False, 6)
-        d.show_all()
-        cb.set_can_focus(True)
-        d.run()
+        label = Gtk.Label(label=markup, use_markup=True, max_width_chars=50, wrap=True,
+                          **margins(12))
+        cb = Gtk.CheckButton(label=_("Do not show this dialog again."), **margins(12))
+        box_pack_start(d.get_content_area(), label, False, False, 6)
+        box_pack_start(d.get_content_area(), cb, False, False, 6)
+        dialog_run(d)
         self.config.set_content_loss_warning(not cb.get_active())
         d.destroy()
 
@@ -3295,9 +3389,7 @@ class PdfArranger(Gtk.Application):
         about_dialog.set_website_label(WEBSITE)
         about_dialog.set_logo_icon_name(ICON_ID)
         about_dialog.set_license(_('GNU General Public License (GPL) Version 3.'))
-        about_dialog.connect('response', lambda w, *args: w.destroy())
-        about_dialog.connect('delete_event', lambda w, *args: w.destroy())
-        about_dialog.show_all()
+        about_dialog.present()
 
     def update_statusbar(self):
         selection = self.iconview.get_selected_items()
@@ -3326,15 +3418,16 @@ class PdfArranger(Gtk.Application):
             self.window.lookup_action(a).set_enabled(num_pages > 0)
 
     def error_message_dialog(self, msg):
-        error_msg_dlg = Gtk.MessageDialog(flags=Gtk.DialogFlags.MODAL,
-                                          type=Gtk.MessageType.ERROR, parent=self.window,
-                                          message_format=str(msg),
+        error_msg_dlg = Gtk.MessageDialog(modal=True,
+                                          message_type=Gtk.MessageType.ERROR,
+                                          transient_for=self.window,
+                                          text=str(msg),
                                           buttons=Gtk.ButtonsType.OK)
-        response = error_msg_dlg.run()
-        if response == Gtk.ResponseType.OK:
-            error_msg_dlg.destroy()
+        dialog_run(error_msg_dlg)
+        error_msg_dlg.destroy()
 
-    def window_key_press_event(self, _window, event):
+    def window_key_press_event(self, controller, keyval, _keycode, _state):
+        event = ControllerEvent(controller, keyval=keyval)
         handled = self.searchbar_widget.handle_event(event)
         return Gdk.EVENT_STOP if handled else Gdk.EVENT_PROPAGATE
 
@@ -3384,14 +3477,14 @@ class EncryptionPasswordDialog(Gtk.Dialog):
     def __init__(self, parent, password=None):
         super().__init__(
             title=_("Set Password"),
-            parent=parent,
-            flags=Gtk.DialogFlags.MODAL,
-            buttons=(
-                _("_Cancel"),
-                Gtk.ResponseType.CANCEL,
-                _("_OK"),
-                Gtk.ResponseType.OK,
-            ),
+            transient_for=parent,
+            modal=True,
+        )
+        self.add_buttons(
+            _("_Cancel"),
+            Gtk.ResponseType.CANCEL,
+            _("_OK"),
+            Gtk.ResponseType.OK,
         )
         self.password = password
         self.set_default_response(Gtk.ResponseType.OK)
@@ -3399,15 +3492,11 @@ class EncryptionPasswordDialog(Gtk.Dialog):
         self.entry.set_visibility(False)
         self.entry.set_activates_default(True)
         self.entry.set_width_chars(30)
-        self.vbox.pack_start(self.entry, False, False, 0)
-        action_area = self.get_action_area()
-        action_area.set_layout(Gtk.ButtonBoxStyle.EXPAND)
-        action_area.set_homogeneous(True)
+        box_pack_start(self.get_content_area(), self.entry, False, False, 0)
         self.set_resizable(False)
 
     def get_password(self):
-        self.show_all()
-        result = self.run()
+        result = dialog_run(self)
         text = self.entry.props.text
         self.destroy()
         if result == Gtk.ResponseType.OK:

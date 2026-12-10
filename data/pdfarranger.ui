@@ -22,282 +22,173 @@ along with PDF Arranger.  If not, see <http://www.gnu.org/licenses/>.
     <property name="show_menubar">False</property>
     <child type="titlebar">
       <object class="GtkHeaderBar" id="header_bar">
-        <property name="visible">True</property>
-        <property name="spacing">4</property>
-        <property name="show_close_button">True</property>
+        <property name="title_widget">
+          <object class="GtkBox">
+            <property name="orientation">vertical</property>
+            <property name="valign">center</property>
+            <child>
+              <object class="GtkLabel" id="title_label">
+                <property name="ellipsize">end</property>
+                <property name="single_line_mode">True</property>
+                <style>
+                  <class name="title"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="subtitle_label">
+                <property name="ellipsize">start</property>
+                <property name="single_line_mode">True</property>
+                <property name="visible">False</property>
+                <style>
+                  <class name="subtitle"/>
+                </style>
+              </object>
+            </child>
+          </object>
+        </property>
         <child>
           <object class="GtkBox">
-            <property name="visible">True</property>
             <property name="homogeneous">True</property>
             <child>
               <object class="GtkButton">
-                <property name="visible">True</property>
                 <property name="focus_on_click">False</property>
                 <property name="receives_default">False</property>
                 <property name="tooltip_text" translatable="yes">Open</property>
                 <property name="action_name">win.open</property>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="icon_name">document-open-symbolic</property>
-                    <property name="use_fallback">True</property>
-                  </object>
-                </child>
+                <property name="icon_name">document-open-symbolic</property>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">0</property>
-              </packing>
             </child>
             <child>
               <object class="GtkButton">
-                <property name="visible">True</property>
                 <property name="focus_on_click">False</property>
                 <property name="receives_default">False</property>
                 <property name="tooltip_text" translatable="yes">Import</property>
                 <property name="action_name">win.import</property>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="icon_name">insert-image-symbolic</property>
-                    <property name="use_fallback">True</property>
-                  </object>
-                </child>
+                <property name="icon_name">insert-image-symbolic</property>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">1</property>
-              </packing>
             </child>
             <child>
               <object class="GtkButton">
-                <property name="visible">True</property>
                 <property name="receives_default">False</property>
                 <property name="tooltip_text" translatable="yes">Save</property>
                 <property name="action_name">win.save</property>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="icon_name">document-save-symbolic</property>
-                  </object>
-                </child>
+                <property name="icon_name">document-save-symbolic</property>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">2</property>
-              </packing>
             </child>
             <child>
               <object class="GtkButton" id="save_as_bar_button">
-                <property name="visible">True</property>
                 <property name="receives_default">False</property>
                 <property name="tooltip_text" translatable="yes">Save As</property>
                 <property name="action_name">win.save-as</property>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="icon_name">document-save-as-symbolic</property>
-                  </object>
-                </child>
+                <property name="icon_name">document-save-as-symbolic</property>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">3</property>
-              </packing>
             </child>
             <style>
               <class name="linked"/>
             </style>
           </object>
         </child>
-        <child>
+        <child type="end">
           <object class="GtkMenuButton" id="main_menu_button">
-            <property name="visible">True</property>
             <property name="receives_default">False</property>
-            <property name="use_popover">False</property>
             <property name="tooltip_text" translatable="yes">Main Menu</property>
-            <child>
-              <object class="GtkImage">
-                <property name="visible">True</property>
-                <property name="icon_name">open-menu-symbolic</property>
-              </object>
-            </child>
+            <property name="icon_name">open-menu-symbolic</property>
           </object>
-          <packing>
-            <property name="pack_type">end</property>
-            <property name="position">1</property>
-          </packing>
         </child>
-        <child>
+        <child type="end">
           <object class="GtkBox">
-            <property name="visible">True</property>
             <property name="homogeneous">True</property>
             <child>
               <object class="GtkButton">
-                <property name="visible">True</property>
                 <property name="focus_on_click">False</property>
                 <property name="receives_default">False</property>
                 <property name="tooltip_text" translatable="yes">Zoom In</property>
                 <property name="action_name">win.zoom-in</property>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="icon_name">zoom-in-symbolic</property>
-                  </object>
-                </child>
+                <property name="icon_name">zoom-in-symbolic</property>
                 <style>
                   <class name="image-button"/>
                 </style>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">0</property>
-              </packing>
             </child>
             <child>
               <object class="GtkButton">
-                <property name="visible">True</property>
                 <property name="focus_on_click">False</property>
                 <property name="receives_default">False</property>
                 <property name="tooltip_text" translatable="yes">Zoom Out</property>
                 <property name="action_name">win.zoom-out</property>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="icon_name">zoom-out-symbolic</property>
-                  </object>
-                </child>
+                <property name="icon_name">zoom-out-symbolic</property>
                 <style>
                   <class name="image-button"/>
                 </style>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">1</property>
-              </packing>
             </child>
             <style>
               <class name="linked"/>
             </style>
           </object>
-          <packing>
-            <property name="pack_type">end</property>
-            <property name="position">2</property>
-          </packing>
         </child>
-        <child>
+        <child type="end">
           <object class="GtkBox">
-            <property name="visible">True</property>
             <property name="homogeneous">True</property>
             <child>
               <object class="GtkButton">
-                <property name="visible">True</property>
                 <property name="focus_on_click">False</property>
                 <property name="receives_default">False</property>
                 <property name="tooltip_text" translatable="yes">Rotate Left</property>
                 <property name="action_name">win.rotate</property>
                 <property name="action_target">-90</property>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="icon_name">object-rotate-left-symbolic</property>
-                  </object>
-                </child>
+                <property name="icon_name">object-rotate-left-symbolic</property>
                 <style>
                   <class name="image-button"/>
                 </style>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">0</property>
-              </packing>
             </child>
             <child>
               <object class="GtkButton">
-                <property name="visible">True</property>
                 <property name="focus_on_click">False</property>
                 <property name="receives_default">False</property>
                 <property name="tooltip_text" translatable="yes">Rotate Right</property>
                 <property name="action_name">win.rotate</property>
                 <property name="action_target">90</property>
-                <child>
-                  <object class="GtkImage">
-                    <property name="visible">True</property>
-                    <property name="icon_name">object-rotate-right-symbolic</property>
-                  </object>
-                </child>
+                <property name="icon_name">object-rotate-right-symbolic</property>
                 <style>
                   <class name="image-button"/>
                 </style>
               </object>
-              <packing>
-                <property name="expand">False</property>
-                <property name="fill">True</property>
-                <property name="position">1</property>
-              </packing>
             </child>
             <style>
               <class name="linked"/>
             </style>
           </object>
-          <packing>
-            <property name="pack_type">end</property>
-            <property name="position">3</property>
-          </packing>
         </child>
       </object>
     </child>
     <child>
       <object class="GtkBox" id="main_box">
-        <property name="visible">True</property>
         <property name="orientation">vertical</property>
         <child>
           <object class="GtkBox" id="searchbar">
-            <property name="visible">False</property>
           </object>
         </child>
         <child>
           <object class="GtkScrolledWindow" id="scrolledwindow">
-            <property name="visible">True</property>
-            <child>
-              <placeholder/>
-            </child>
+            <property name="vexpand">True</property>
           </object>
-          <packing>
-            <property name="expand">True</property>
-            <property name="fill">True</property>
-            <property name="position">2</property>
-          </packing>
         </child>
         <child>
           <object class="GtkSeparator">
-            <property name="visible">True</property>
           </object>
-          <packing>
-            <property name="expand">False</property>
-            <property name="fill">True</property>
-            <property name="position">3</property>
-          </packing>
         </child>
         <child>
           <object class="GtkBox">
-            <property name="visible">True</property>
             <child>
               <object class="GtkStatusbar" id="statusbar">
-                <property name="visible">True</property>
                 <property name="hexpand">1</property>
               </object>
             </child>
             <child>
               <object class="GtkStatusbar" id="statusbar2">
-                <property name="visible">True</property>
               </object>
             </child>
           </object>

@@ -1,7 +1,9 @@
 # Testing
 
-The code is tested using [unittest](https://docs.python.org/3/library/unittest.html) and [dogtail](https://gitlab.com/dogtail/dogtail). Currently there are 3 files:
-1. `test.py` which test the GUI
+The code is tested using [unittest](https://docs.python.org/3/library/unittest.html). Currently there are 3 files:
+1. `test.py` which test the GUI with `gtkdriver.py`, a small GTK 4 test driver with a
+   [dogtail](https://gitlab.com/dogtail/dogtail) like API. It requires a X11 server (Xvfb is
+   started if `DISPLAY` is not set) and [python-xlib](https://github.com/python-xlib/python-xlib)
 2. `test_core.py` which test Page and LayerPage class
 3. `test_exporter.py` which test that exported pdf is as expected
 
