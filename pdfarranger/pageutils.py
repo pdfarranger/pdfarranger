@@ -14,7 +14,7 @@
 # with this program; if not, write to the Free Software Foundation, Inc.,
 # 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-from gi.repository import Gtk, Gdk, GObject
+from gi.repository import Gtk, Gdk, GLib, GObject
 import gettext
 import cairo
 import locale
@@ -1185,10 +1185,23 @@ class RangeSelectDialog(BaseDialog):
         self.destroy()
         return selected_range
 
+    @staticmethod
+    def filter_range(text):
+        """Keep only the valid characters '0123456789,- ' and remove repeated separators"""
+        text = text.replace('--', '-').replace(',,', ',').replace('  ', ' ')
+        return ''.join([char for char in text if char in '0123456789,- '])
+
     def on_changed(self, *args):
-        # Check each user entry to be one of the valid ones '0123456789,- '
-        text = self.range_entry_widget.get_text()
-        new_text = text.replace('--', '-').replace(',,', ',').replace('  ', ' ')
-        new_text = ''.join([char for char in new_text if char in '0123456789,- '])
+        # GTK 4 moves the cursor after the "changed" signal, so changing the text here would
+        # put the next typed characters at the wrong position. Filter it once GTK is done.
+        GLib.idle_add(self.filter_entry_text)
+
+    def filter_entry_text(self):
+        entry = self.range_entry_widget
+        text = entry.get_text()
+        new_text = self.filter_range(text)
         if new_text != text:  # GTK 4 emits "changed" even if the text is the same
-            self.range_entry_widget.set_text(new_text)
+            position = len(self.filter_range(text[:entry.get_position()]))
+            entry.set_text(new_text)
+            entry.set_position(position)
+        return GLib.SOURCE_REMOVE

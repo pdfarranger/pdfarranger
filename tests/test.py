@@ -1006,6 +1006,11 @@ class TestBatch10(PdfArrangerTest):
         # there should be no warning that no password was needed to open this PDF
         self.assertEqual(len(w), 0)
 
+    def test_04_quit(self):
+        # Quit instead of letting tearDownClass kill the process, else coverage data is lost
+        self._quit()
+        self._process().wait(timeout=22)
+
 class TestBatch11(PdfArrangerTest):
     """Test show-save-warnings config setting and metadata"""
 
@@ -1254,3 +1259,133 @@ class TestBatch16(PdfArrangerTest):
     def test_07_quit(self):
         rawinput.keyCombo("esc")
         self._quit_without_saving()
+
+
+class TestBatch17(PdfArrangerTest):
+    """Test mouse interactions with the iconview and the select range dialog"""
+
+    def _icon_center(self, page):
+        x, y = self._icons()[page].position
+        w, h = self._icons()[page].size
+        return x + w / 2, y + h / 2
+
+    def _gap_between(self, left, right):
+        """Return a point between two icons of the same row"""
+        lx, ly = self._icons()[left].position
+        lw, lh = self._icons()[left].size
+        rx = self._icons()[right].position[0]
+        return (lx + lw + rx) / 2, ly + lh / 2
+
+    def test_01_import_pdf(self):
+        self._start(["tests/test.pdf", "tests/test.pdf"])
+        self._wait_cond(lambda: len(self._icons()) == 4)
+
+    def test_02_select_range(self):
+        self._mainmenu(["Select", "Select Range"])
+        dialog = self._app().child(roleName="dialog")
+        entry = dialog.child(roleName="text-box")
+        # Invalid characters and repeated separators are removed while typing
+        entry.typeText("1,,3--x4")
+        self._wait_cond(lambda: entry.text == "1,3-4")
+        dialog.child(name="OK").click()
+        self._wait_cond(lambda: dialog.dead)
+        self._assert_selected("1, 3-4", 3)
+
+    def test_03_shift_click(self):
+        self._icons()[0].click()
+        self._assert_selected("1", 1)
+        rawinput.holdKey("Shift_L")
+        self._icons()[2].click()
+        rawinput.releaseKey("Shift_L")
+        self._assert_selected("1-3", 3)
+        # Shift + ctrl + click toggles the selection of a single page
+        rawinput.holdKey("Shift_L")
+        rawinput.holdKey("Control_L")
+        self._icons()[1].click()
+        rawinput.releaseKey("Control_L")
+        rawinput.releaseKey("Shift_L")
+        self._assert_selected("1, 3", 2)
+
+    def test_04_ctrl_click_selected(self):
+        # Ctrl + click on a selected page deselects it
+        rawinput.holdKey("Control_L")
+        self._icons()[2].click()
+        rawinput.releaseKey("Control_L")
+        self._assert_selected("1", 1)
+
+    def test_05_drag_select(self):
+        # Press between two pages and drag to select a range of pages
+        rawinput.drag(self._gap_between(0, 1), self._icon_center(3))
+        self._wait_cond(lambda: self._status_text().startswith("Selected pages: 2-4"))
+        self._assert_selected("2-4", 3)
+
+    def test_06_scroll_and_pan(self):
+        iconview = self._iconview()
+        iconview.click(button=5)  # scroll down
+        iconview.click(button=4)  # scroll up
+        rawinput.holdKey("Alt_L")
+        iconview.click(button=5)  # scroll one row down
+        iconview.click(button=4)  # scroll one row up
+        rawinput.releaseKey("Alt_L")
+        rawinput.holdKey("Shift_L")
+        iconview.click(button=5)  # scroll horizontally
+        rawinput.releaseKey("Shift_L")
+        self._zoom(iconview, 2, zoom_in=True)
+        self._zoom(iconview, 2, zoom_in=False)
+        # Pan the view with the middle mouse button
+        x, y = iconview.center()
+        rawinput.drag((x, y), (x + 10, y + 20), button=2)
+        self.assertEqual(len(self._icons()), 4)
+
+    def test_07_drag_and_drop_move(self):
+        self._icons()[0].click()
+        self._assert_selected("1", 1)
+        # Drop page 1 between page 2 and page 3
+        rawinput.drag(self._icon_center(0), self._gap_between(1, 2), steps=20)
+        self._wait_cond(lambda: self._status_text().startswith("Selected pages: 2 "))
+        self.assertEqual(len(self._icons()), 4)
+        self._app().keyCombo("<ctrl>z")
+        self._wait_cond(lambda: len(self._icons()) == 4)
+
+    def test_08_drag_and_drop_copy(self):
+        self._icons()[0].click()
+        # Ctrl + drag and drop copies the page
+        rawinput.holdKey("Control_L")
+        rawinput.drag(self._icon_center(0), self._gap_between(1, 2), steps=20)
+        rawinput.releaseKey("Control_L")
+        self._wait_cond(lambda: len(self._icons()) == 5)
+
+    def test_09_double_click_zoom(self):
+        x, y = self._icon_center(0)
+        rawinput.click(x, y)
+        rawinput.click(x, y)
+        self._assert_selected("1", 1)
+
+    def test_10_fullscreen(self):
+        self._mainmenu(["View", "Fullscreen"])
+        self._app().keyCombo("F11")
+        self.assertEqual(len(self._icons()), 5)
+
+    def test_11_invalid_date(self):
+        self._mainmenu("Edit Properties")
+        dialog = self._app().child(roleName="dialog")
+        createdlab = dialog.child(roleName="cell", name="Created")
+        createdid = createdlab.parent.children.index(createdlab) + 1
+        createdlab.parent.children[createdid].keyCombo("enter")
+        rawinput.typeText("not a date")
+        rawinput.keyCombo("enter")
+        error = self._app().child(cls="GtkMessageDialog")
+        error.button("OK").click()
+        self._wait_cond(lambda: error.dead)
+        dialog.child(name="OK").click()
+        self._wait_cond(lambda: dialog.dead)
+
+    def test_12_quit_empty(self):
+        """Quitting with unsaved changes and no pages asks for a confirmation"""
+        self._app().keyCombo("<ctrl>a")
+        self._app().keyCombo("Delete")
+        self._wait_cond(lambda: len(self._icons()) == 0)
+        self._quit()
+        dialog = self._app().child(cls="GtkMessageDialog")
+        dialog.child(name="Quit").click()
+        self._process().wait(timeout=22)
