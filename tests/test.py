@@ -13,40 +13,30 @@ import warnings
 
 import pikepdf
 
+from tests import gtkdriver
+
 """
-Those tests are using Dogtail https://gitlab.com/dogtail/dogtail
+Those tests are using tests/gtkdriver.py, a small GTK 4 test driver with a dogtail like API.
+It gives access to the widget tree of the running application and simulates mouse and
+keyboard input with XTest. So the tests require a X11 server (Xvfb is started if DISPLAY is
+not set) and python-xlib.
 
-Other tools using dogtail where you can get example on how to use it:
+Nodes are searched by role (GTK 4 accessible role, e.g. "button", "checkbox", "radio",
+"spin-button", "text-box", "dialog", "menu-item"), by name (the text of the widget),
+by description (the tooltip), by cls (the GTK class name, e.g. "GtkIconView") or by icon.
 
-* https://gitlab.gnome.org/GNOME/gnome-boxes
-* https://gitlab.gnome.org/GNOME/gnome-software
-* https://gitlab.gnome.org/GNOME/gnome-characters
-* https://gitlab.gnome.org/GNOME/eog
-* https://github.com/kirienko/gourmet
-* https://github.com/virt-manager/virt-manager
-* https://gitlab.gnome.org/GNOME/gnome-weather/
-* http://threedepict.sourceforge.net/
-* https://salsa.debian.org/pkg-privacy-team/onioncircuits/-/tree/master/debian/tests
+Example using a filechooser:
 
-Example of Dogtail using a filechooser:
-
-filechooser = app.child(roleName='file chooser')
-treeview = filechooser.child(roleName='table', name='Files')
-treeview.keyCombo('<ctrl>L')
-treeview.typeText('qpdf-manual.pdf')
+filechooser = app.child(cls='GtkFileChooserDialog')
+filechooser.keyCombo('<ctrl>L')
+rawinput.typeText('qpdf-manual.pdf')
 filechooser.button('Open').click()
-
-You may need to run the following commands to run those tests in your current session instead of Xvfb:
-
-* /usr/libexec/at-spi-bus-launcher --launch-immediately
-* setxkbmap -v fr
-* gsettings set org.gnome.desktop.interface toolkit-accessibility true
 
 Tests run with a window size of 580x600.
 
 Some tips:
 
-* Use to print widget tree (names and roles) self._app().dump()
+* Use to print widget tree (classes, roles, names and descriptions) self._app().dump()
 
 Example of how to run the test locally:
 python3 -X tracemalloc -u -m unittest -v -f tests.test # run whole test
@@ -89,7 +79,9 @@ class XvfbManager:
         env["DISPLAY"] = display
         self.xvfb_proc = None
         self.dbus_proc = None
-        self.xvfb_proc = subprocess.Popen(["Xvfb", self.display])
+        self.xvfb_proc = subprocess.Popen(["Xvfb", self.display, "-screen", "0", "1280x1024x24"],
+                                          stderr=subprocess.DEVNULL)
+        time.sleep(0.5)
         cmd = ["dbus-daemon", "--print-address=1", "--session"]
         self.dbus_proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, text=True, env=env
@@ -109,46 +101,33 @@ class XvfbManager:
         self.xvfb_proc.wait()
 
 
-class DogtailManager:
+class DriverManager:
     def __init__(self):
         self.xvfb = None
         if "DISPLAY" not in os.environ:
             self.xvfb = XvfbManager()
         os.environ["LC_MESSAGES"] = "C"
-        os.environ["GTK_MODULES"] = "gail:atk-bridge"
-        cmd = "gsettings set org.gnome.desktop.interface toolkit-accessibility true"
-        subprocess.check_call(cmd.split())
-        # dogtail must be imported after setting DBUS_SESSION_BUS_ADDRESS
-        from dogtail.config import config
-        config.debugSleep = False
-        # long duration at startup
-        config.searchBackoffDuration = 1
-        config.actionDelay = 0.01
-        config.runInterval = 0.01
-        config.defaultDelay = 0.1
-        config.debugSearching = False
-        config.searchCutoffCount = 30
-        config.runTimeout = 1
-        config.searchShowingOnly = True
-        config.typingDelay = 0.05
+        self.driver = gtkdriver.Driver(os.environ["DISPLAY"])
 
     def kill(self):
         if self.xvfb is not None:
             self.xvfb.kill()
 
 
-# dogtail does not support change of X11 server so it must be a singleton
-dogtail_manager = DogtailManager()
+# The X11 server is shared by all tests so it must be a singleton
+driver_manager = DriverManager()
+# Simulate mouse and keyboard input like dogtail.rawinput
+rawinput = driver_manager.driver.input
 
 def setUpModule():
     # if we can't kill the dbus process on GHA, let's at least suppress the warning
-    if dogtail_manager.xvfb and "GITHUB_ACTIONS" in os.environ:
+    if driver_manager.xvfb and "GITHUB_ACTIONS" in os.environ:
         warnings.filterwarnings("ignore",
-                                f"subprocess {dogtail_manager.xvfb.dbus_proc.pid} is still running",
+                                f"subprocess {driver_manager.xvfb.dbus_proc.pid} is still running",
                                 ResourceWarning)
 
 def tearDownModule():
-    dogtail_manager.kill()
+    driver_manager.kill()
 
 
 class PdfArrangerManager:
@@ -158,7 +137,9 @@ class PdfArrangerManager:
         cmd = [sys.executable, "-u", "-X", "tracemalloc"]
         if "PDFARRANGER_COVERAGE" in os.environ:
             cmd = cmd + ["-m", "coverage", "run", "--concurrency=thread,multiprocessing", "-a"]
-        self.process = subprocess.Popen(cmd + ["-m", "pdfarranger"] + args, stdout=subprocess.PIPE)
+        env = driver_manager.driver.environ()
+        self.process = subprocess.Popen(cmd + ["-m", "pdfarranger"] + args, stdout=subprocess.PIPE,
+                                        env=env)
 
     def _get_stdout(self):
         """get the stdout of the pdfarranger process"""
@@ -171,16 +152,12 @@ class PdfArrangerManager:
 
 class PdfArrangerTest(unittest.TestCase):
     def _start(self, args=None, gtk_check=True):
-        from dogtail.config import config
-        config.searchBackoffDuration = 1
         self.__class__.pdfarranger = PdfArrangerManager(args)
         if not gtk_check:
             return
         # check that process is actually running
         self.assertIsNone(self._process().poll())
         self._app()
-        # Now let's go faster
-        config.searchBackoffDuration = 0.1
 
     def _get_stdout(self):
         """get the stdout of the pdfarranger process"""
@@ -195,25 +172,20 @@ class PdfArrangerTest(unittest.TestCase):
 
     def _apps(self):
         """Return all instances of pdfarranger"""
-        # Cannot import at top level because of DBUS_SESSION_BUS_ADDRESS
-        from dogtail.tree import root
-
-        return [
-            a
-            for a in root.applications()
-            if a.name in ["__main__.py", "pdfarranger", "com.github.jeromerobert.pdfarranger"]
-        ]
+        return sorted(driver_manager.driver.apps(), key=lambda a: a.pid)
 
     def _mainmenu(self, action):
-        mainmenu = self._app().child(roleName="toggle button", name="Menu")
+        mainmenu = self._app().child(cls="GtkMenuButton", description="Main Menu")
         mainmenu.grabFocus()
         self._wait_cond(lambda: mainmenu.sensitive)
         mainmenu.click()
+        popupmenu = mainmenu.child(cls="GtkPopoverMenu")
         if not isinstance(action, str):
             for submenu in action[:-1]:
-                mainmenu.menu(submenu).point()
+                # GTK 4 sliding submenus are opened by a click
+                popupmenu.menu(submenu).click()
             action = action[-1]
-        mainmenu.menuItem(action).click()
+        popupmenu.menuItem(action).click()
 
     def _wait_cond(self, cond):
         c = 0
@@ -225,14 +197,13 @@ class PdfArrangerTest(unittest.TestCase):
     def _find_by_role(self, role, node=None, show_only=False):
         if node is None:
             node = self._app()
-        from dogtail import predicate
+        return node.findChildren(roleName=role, showingOnly=show_only)
 
-        return node.findChildren(
-            predicate.GenericPredicate(roleName=role), showingOnly=show_only
-        )
+    def _statusbars(self):
+        return self._app().findChildren(cls="GtkStatusbar", showingOnly=False)
 
     def _is_saving(self):
-        allstatusbar = self._find_by_role("status bar")
+        allstatusbar = self._statusbars()
         statusbar = allstatusbar[-1]
         return statusbar.name.startswith("Saving")
 
@@ -244,7 +215,7 @@ class PdfArrangerTest(unittest.TestCase):
 
     def _status_text(self):
         self._app()
-        allstatusbar = self._find_by_role("status bar")
+        allstatusbar = self._statusbars()
         # If we have multiple status bar, consider the first one as the one who display the selection
         statusbar = allstatusbar[0]
         return statusbar.name
@@ -312,10 +283,12 @@ class PdfArrangerTest(unittest.TestCase):
         )
         self.assertLess(abs(s.st_size - size) / size, tolerance, msg=msg)
 
+    def _iconview(self):
+        return self._app().child(cls="GtkIconView")
+
     def _icons(self):
         """Return the list of page icons"""
-        viewport = self._app().child(roleName="layered pane")
-        return self._find_by_role("icon", viewport)
+        return self._find_by_role("icon", self._iconview())
 
     def _popupmenu(self, page, action):
         """Run an action on a give page using the popup menu"""
@@ -323,10 +296,11 @@ class PdfArrangerTest(unittest.TestCase):
             self._app().keyCombo("<shift>F10")
         else:
             self._icons()[page].click(button=3)
-        popupmenu = self._app().child(roleName="window")
+        popupmenu = self._iconview().child(cls="GtkPopoverMenu")
         if not isinstance(action, str):
             for submenu in action[:-1]:
-                popupmenu.menu(submenu).point()
+                # GTK 4 sliding submenus are opened by a click
+                popupmenu.menu(submenu).click()
             action = action[-1]
         button = popupmenu.menuItem(action)
         self._wait_cond(lambda: button.sensitive)
@@ -338,13 +312,14 @@ class PdfArrangerTest(unittest.TestCase):
     def _import_file(self, filename, open_action=False):
         """Try to import a file with a file chooser and return that file chooser object"""
         self._mainmenu("Open" if open_action else "Import")
-        filechooser = self._app().child(roleName='file chooser')
-        treeview = filechooser.child(roleName="table", name="Files")
-        treeview.keyCombo("<ctrl>L")
-        treeview.typeText(os.path.abspath(filename))
+        filechooser = self._app().child(cls="GtkFileChooserDialog")
+        filechooser.keyCombo("<ctrl>L")
+        # Typing would be disturbed by the asynchronous auto-completion of GTK 4
+        location = [n for n in filechooser.findChildren(roleName="text-box") if n.focused][0]
+        location.text = os.path.abspath(filename)
         ob = filechooser.button("Open")
         self._wait_cond(lambda: ob.sensitive)
-        ob.click()
+        location.keyCombo("enter")
         return filechooser
 
     def _save_as_chooser(self, filebasename, expected=None):
@@ -354,10 +329,10 @@ class PdfArrangerTest(unittest.TestCase):
         """
         if expected is None:
             expected = [filebasename]
-        filechooser = self._app().child(roleName="file chooser")
+        filechooser = self._app().child(cls="GtkFileChooserDialog")
         tmp = self.__class__.tmp
         filename = os.path.join(tmp, filebasename)
-        filechooser.child(roleName="text").text = filename
+        filechooser.child(roleName="text-box").text = filename
         saveb = filechooser.button("Save")
         self._wait_cond(lambda: saveb.sensitive)
         filechooser.button("Save").click()
@@ -371,9 +346,8 @@ class PdfArrangerTest(unittest.TestCase):
         app = self._app()
         app.keyCombo("S")
         dialog = app.child(roleName="dialog")
-        relative = self._find_by_role("radio button", dialog)[1]
+        relative = self._find_by_role("radio", dialog, show_only=True)[1]
         relative.click()
-        from dogtail import rawinput
         rawinput.keyCombo("Tab")
         rawinput.typeText(str(scale))
         dialog.child(name="OK").click()
@@ -382,7 +356,6 @@ class PdfArrangerTest(unittest.TestCase):
     @staticmethod
     def _zoom(widget, n_events, zoom_in):
         """Zoom in/out with ctrl + mouse scroll wheel"""
-        from dogtail import rawinput
         button = 4 if zoom_in else 5
         rawinput.holdKey("Control_L")
         for __ in range(n_events):
@@ -396,12 +369,12 @@ class PdfArrangerTest(unittest.TestCase):
         return config
 
     def _quit(self):
-        self._app().child(roleName="layered pane").grabFocus()
-        self._app().child(roleName="layered pane").keyCombo("<ctrl>q")
+        self._iconview().grabFocus()
+        self._iconview().keyCombo("<ctrl>q")
 
     def _quit_without_saving(self):
         self._quit()
-        dialog = self._app().child(roleName="alert")
+        dialog = self._app().child(cls="GtkMessageDialog")
         dialog.child(name="Don’t Save").click()
         # check that process actually exit
         self._process().wait(timeout=22)
@@ -476,19 +449,19 @@ class TestBatch02(PdfArrangerTest):
         self._start(["data/screenshot.png"])
         # Handle the "content loss warning" dialog
         dialog = self._find_by_role("dialog")[-1]
-        check_box = self._find_by_role("check box", dialog)[-1]
+        check_box = self._find_by_role("checkbox", dialog)[-1]
         check_box.click()  # Don't show this dialog again
+        self._wait_cond(lambda: check_box.checked)
         dialog.button("OK").click()
         self._wait_cond(lambda: dialog.dead)
 
     def test_02_properties(self):
         self._mainmenu("Edit Properties")
         dialog = self._app().child(roleName="dialog")
-        creatorlab = dialog.child(roleName="table cell", name="Creator")
+        creatorlab = dialog.child(roleName="cell", name="Creator")
         creatorid = creatorlab.parent.children.index(creatorlab) + 1
         creatorval = creatorlab.parent.children[creatorid]
         creatorval.keyCombo("enter")
-        from dogtail import rawinput
         rawinput.typeText('["Frodo", "Sam"]')
         dialog.child(name="OK").click()
         self._mainmenu("Edit Properties")
@@ -519,7 +492,9 @@ class TestBatch02(PdfArrangerTest):
 
     def test_04_rotate_undo(self):
         app = self._app()
-        self._assert_selected("", 1)
+        # Nothing selected. With dogtail keys typed in test_02 sometimes reached the main
+        # window ("m" = zoom to fit, which selects a page)
+        self._assert_selected("", 0)
         app.keyCombo("<ctrl>a")  # select all
         self._assert_selected("1", 1)
         app.keyCombo("<ctrl>Left")  # rotate left
@@ -534,7 +509,7 @@ class TestBatch02(PdfArrangerTest):
         self._popupmenu(0, "Duplicate")
         app = self._app()
         self.assertEqual(len(self._icons()), 2)
-        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(cls="GtkIconView").grabFocus()
         app.keyCombo("<ctrl>a")
         app.keyCombo("<ctrl>c")
         for __ in range(3):
@@ -554,8 +529,9 @@ class TestBatch02(PdfArrangerTest):
         dialog = self._app().child(roleName="dialog")
         dialog.child(name="Show values").click()
         time.sleep(0.2)  # Avoid 'GTK_IS_RANGE (range)' failed
-        croppanel = dialog.child(name="Crop Margins")
-        cropbuttons = self._find_by_role("spin button", croppanel)
+        croppanel = dialog
+        # Same order as with GTK 3 which listed the children of a Gtk.Grid in reverse order
+        cropbuttons = self._find_by_role("spin-button", croppanel)[::-1]
         for i in range(4):
             cropbuttons[i].click()
             time.sleep(0.5)
@@ -566,7 +542,7 @@ class TestBatch02(PdfArrangerTest):
         self._wait_cond(lambda: dialog.dead)
 
     def test_07_split_page(self):
-        lp = self._app().child(roleName="layered pane")
+        lp = self._app().child(cls="GtkIconView")
         lp.grabFocus()
         lbefore = len(self._icons())
         self._popupmenu(0, ["Select", "Select Even Pages"])
@@ -578,7 +554,7 @@ class TestBatch02(PdfArrangerTest):
         self.assertEqual(len(self._icons()), lbefore + 4)
 
     def test_08_zoom_pages(self):
-        self._app().child(roleName="layered pane").keyCombo("Home")
+        self._app().child(cls="GtkIconView").keyCombo("Home")
         self._assert_selected("1", 1)
         self._app().keyCombo("f")
         self._app().keyCombo("f")
@@ -599,7 +575,7 @@ class TestBatch02(PdfArrangerTest):
 
     def test_11_quit(self):
         self._mainmenu("Quit")
-        dialog = self._app().child(roleName="alert")
+        dialog = self._app().child(cls="GtkMessageDialog")
         dialog.child(name="Cancel").click()
         self._app().keyCombo("<ctrl>s")
         self._wait_saving()
@@ -628,10 +604,13 @@ class TestBatch03(PdfArrangerTest):
         self._popupmenu(0, ["Copy"])
         self._popupmenu(1, ["Paste Special", "Paste As Overlay…"])
         dialog = self._app().child(roleName="dialog")
-        da = dialog.child(roleName="drawing area")
-        top_left = da.position[0] + 30, da.position[1] + 25
+        da = dialog.child(cls="GtkDrawingArea")
+        # The page (Letter) is centered in the drawing area with a padding of 25
+        page_w, page_h = 215.9, 279.4
+        zoom = min((da.size[0] - 50) / page_w, (da.size[1] - 50) / page_h)
+        top_left = (da.position[0] + (da.size[0] - page_w * zoom) / 2 + 1,
+                    da.position[1] + (da.size[1] - page_h * zoom) / 2 + 1)
         center = da.position[0] + da.size[0] / 2, da.position[1] + da.size[1] / 2
-        from dogtail import rawinput
         self._wait_cond(lambda: da.sensitive)
         rawinput.drag(top_left, center)
         dialog.child(name="OK").click()
@@ -653,7 +632,8 @@ class TestBatch03(PdfArrangerTest):
         dialog = self._app().child(roleName="dialog")
         dialog.child(name="Show values").click()
         time.sleep(0.2)  # Avoid 'GTK_IS_RANGE (range)' failed
-        spinbtns = self._find_by_role("spin button", dialog)
+        # Same order as with GTK 3 which listed the children of a Gtk.Grid in reverse order
+        spinbtns = self._find_by_role("spin-button", dialog)[::-1]
         spinbtns[0].click()
         spinbtns[0].text = "10"
         spinbtns[1].click()
@@ -692,8 +672,9 @@ class TestBatch03(PdfArrangerTest):
 
     def test_10_about(self):
         self._mainmenu("About")
-        dialog = self._app().child(roleName="dialog")
-        dialog.child(name="Close").click()
+        dialog = self._app().child(cls="GtkAboutDialog")
+        # The GTK 4 about dialog has no close button but the one of its title bar
+        dialog.child(roleName="button", icon="window-close-symbolic").click()
         self._wait_cond(lambda: dialog.dead)
 
     def test_11_quit(self):
@@ -707,18 +688,19 @@ class TestBatch04(PdfArrangerTest):
         shutil.copyfile("tests/test_encrypted.pdf", filename)
         self._start([filename])
         dialog = self._app().child(roleName="dialog")
-        passfield = dialog.child(roleName="password text")
+        passfield = dialog.child(roleName="text-box")
         passfield.text = "foobar"
         dialog.child(name="OK").click()
         self._wait_cond(lambda: dialog.dead)
 
     def test_02_import_wrong_pass(self):
         filechooser = self._import_file("tests/test_encrypted.pdf")
-        dialog = self._app().child(roleName="dialog")
-        passfield = dialog.child(roleName="password text")
+        dialog = self._app().child(roleName="dialog", name="Password required")
+        passfield = dialog.child(roleName="text-box")
         passfield.text = "wrong"
         dialog.child(name="OK").click()
-        dialog = self._app().child(roleName="dialog")
+        self._wait_cond(lambda: dialog.dead)
+        dialog = self._app().child(roleName="dialog", name="Password required")
         dialog.child(name="Cancel").click()
         self._wait_cond(lambda: dialog.dead)
         self._wait_cond(lambda: filechooser.dead)
@@ -729,11 +711,11 @@ class TestBatch04(PdfArrangerTest):
         app.keyCombo("<ctrl>z")  # undo
         app.keyCombo("<ctrl>y")  # redo
         self._quit()
-        dialog = self._app().child(roleName="alert")
+        dialog = self._app().child(cls="GtkMessageDialog")
         dialog.child(name="Save").click()
-        filechooser = self._app().child(roleName="file chooser")
+        filechooser = self._app().child(cls="GtkFileChooserDialog")
         filechooser.button("Save").click()
-        dialog = self._app().child(roleName="alert")
+        dialog = self._app().child(cls="GtkMessageDialog")
         dialog.child(name="Replace").click()
         # check that process actually exit
         self._process().wait(timeout=22)
@@ -769,7 +751,7 @@ class TestBatch05(PdfArrangerTest):
         self._wait_cond(lambda: filechooser.dead)
         self.assertEqual(len(self._icons()), 3)
         app = self._app()
-        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(cls="GtkIconView").grabFocus()
         app.keyCombo("Right")
         app.keyCombo("Right")
         self._assert_selected("2", 1)
@@ -795,15 +777,15 @@ class TestBatch06(PdfArrangerTest):
         self._popupmenu(0, ["Select", "Select All"])
         self._popupmenu(0, ["Booklet", "Generate (imposition)"])
         self._wait_cond(lambda: len(self._icons()) == 2)
-        self._app().child(roleName="layered pane").keyCombo("Home")
+        self._app().child(cls="GtkIconView").keyCombo("Home")
         self._assert_page_size(491.1, 213.3)
-        self._app().child(roleName="layered pane").keyCombo("End")
+        self._app().child(cls="GtkIconView").keyCombo("End")
         self._assert_page_size(491.1, 213.3)
 
     def test_04_crop_white_border(self):
         # Test selection with shift+arrow
-        self._app().child(roleName="layered pane").grabFocus()
-        self._app().child(roleName="layered pane").keyCombo("<shift>Left")
+        self._app().child(cls="GtkIconView").grabFocus()
+        self._app().child(cls="GtkIconView").keyCombo("<shift>Left")
         self._assert_selected("1-2", 2)
         self._popupmenu(0, ["Crop White Borders"])
         self._assert_page_size(245.2, 213.3, 0)
@@ -819,9 +801,9 @@ class TestBatch06(PdfArrangerTest):
         # They should have 245.2x213.3mm size like in test_04 because
         # test.pdf is only loaded once for all operations.
         self._wait_cond(lambda: len(self._icons()) == 4)
-        self._app().child(roleName="layered pane").keyCombo("Home")
+        self._app().child(cls="GtkIconView").keyCombo("Home")
         self._assert_page_size(245.2, 213.3)
-        self._app().child(roleName="layered pane").keyCombo("End")
+        self._app().child(cls="GtkIconView").keyCombo("End")
         self._assert_page_size(245.2, 213.3)
 
     def test_06_buggy_exif(self):
@@ -853,8 +835,8 @@ class TestBatch07(PdfArrangerTest):
         self._app().keyCombo("<ctrl>a")
         self._popupmenu(0, "Crop Margins…")
         dialog = self._app().child(roleName="dialog")
-        croppanel = dialog.child(name="Crop Margins")
-        cropbuttons = self._find_by_role("spin button", croppanel)
+        croppanel = dialog
+        cropbuttons = self._find_by_role("spin-button", croppanel)
         dialog.child(name="Show values").click()
         for i in range(4):
             cropbuttons[i].typeText("2")
@@ -867,19 +849,19 @@ class TestBatch07(PdfArrangerTest):
         self._assert_selected("1", 1)
         self._app().keyCombo("H")
         dialog = self._app().child(roleName="dialog")
-        da = dialog.child(roleName="drawing area")
+        da = dialog.child(cls="GtkDrawingArea")
         page_x = da.position[0] + 25  # 25 = padding in DrawingAreaWidget
         page_width = da.size[0] - 50
         x_center = da.position[0] + da.size[0] / 2
         y_center = da.position[1] + da.size[1] / 2
-        from dogtail import rawinput
         self._wait_cond(lambda: da.sensitive)
         for button in ["Apply", "Revert", "Apply"]:
             rawinput.drag((page_x, y_center), (page_x + page_width * 0.8, y_center))
             rawinput.drag((page_x + page_width * 0.9, y_center), (page_x + page_width * 0.3, y_center))
             dialog.child(name=button).click()
-        hidepanel = dialog.child(name="Hide Margins")
-        hidebuttons = self._find_by_role("spin button", hidepanel)
+        hidepanel = dialog
+        # Same order as with GTK 3 which listed the children of a Gtk.Grid in reverse order
+        hidebuttons = self._find_by_role("spin-button", hidepanel)[::-1]
         hidebuttons[2].text = str(round(float(hidebuttons[2].text) / 10) * 10)
         hidebuttons[3].text = str(round(float(hidebuttons[3].text) / 10) * 10)
         self.assertEqual(hidebuttons[2].text, "60")
@@ -901,7 +883,8 @@ class TestBatch07(PdfArrangerTest):
         self._popupmenu(0, "Merge Pages…")
         dialog = self._app().child(roleName="dialog")
         orderpanel = dialog.child(name="Page Order")
-        radiobuttons = self._find_by_role("radio button", orderpanel)
+        # Same order as with GTK 3 which listed the children of a Gtk.Grid in reverse order
+        radiobuttons = self._find_by_role("radio", orderpanel)[::-1]
         radiobuttons[0].click()
         radiobuttons[2].click()
         radiobuttons[4].click()
@@ -935,7 +918,7 @@ class TestBatch08(PdfArrangerTest):
     def test_04_copy_and_paste_image(self):
         """Try to copy image from page which has two images"""
         self._popupmenu(2, ["Extract", "Copy Image"])
-        filler = self._find_by_role("filler")[-1]
+        filler = self._app().child(cls="GtkMessageDialog")
         filler.child(name="OK").click()
         self._wait_cond(lambda: filler.dead)
         self._popupmenu(1, ["Paste After"])
@@ -986,7 +969,7 @@ class TestBatch10(PdfArrangerTest):
         """Test with export without disabling password"""
         self._start(["tests/test_encrypted.pdf"])
         dialog = self._app().child(roleName="dialog")
-        passfield = dialog.child(roleName="password text")
+        passfield = dialog.child(roleName="text-box")
         passfield.text = "foobar"
         dialog.child(name="OK").click()
         self._wait_cond(lambda: dialog.dead)
@@ -1011,7 +994,7 @@ class TestBatch10(PdfArrangerTest):
         """Test export with a password set"""
         self._mainmenu("Password")
         dialog = self._app().child(roleName="dialog")
-        passfield = dialog.child(roleName="password text")
+        passfield = dialog.child(roleName="text-box")
         passfield.text = "foobar"
         dialog.child(name="OK").click()
         self._wait_cond(lambda: dialog.dead)
@@ -1023,6 +1006,11 @@ class TestBatch10(PdfArrangerTest):
         # there should be no warning that no password was needed to open this PDF
         self.assertEqual(len(w), 0)
 
+    def test_04_quit(self):
+        # Quit instead of letting tearDownClass kill the process, else coverage data is lost
+        self._quit()
+        self._process().wait(timeout=22)
+
 class TestBatch11(PdfArrangerTest):
     """Test show-save-warnings config setting and metadata"""
 
@@ -1031,11 +1019,11 @@ class TestBatch11(PdfArrangerTest):
         self._start(["tests/test_metadata1.pdf"])
         self._mainmenu("Save")
         self._save_as_chooser("output1.pdf")
-        alert = self._find_by_role("alert")[0]
-        from dogtail import predicate
-        alert.findChild(predicate.IsNamed("Saving produced some warnings"), requireResult=True)
-        check_box = self._find_by_role("check box", alert)[0]
+        alert = self._app().child(cls="GtkMessageDialog")
+        alert.child(name="Saving produced some warnings")
+        check_box = self._find_by_role("checkbox", alert)[0]
         check_box.click()  # Don't show warnings when saving again
+        self._wait_cond(lambda: check_box.checked)
         alert.button("OK").click()
         self._wait_cond(lambda: alert.dead)
 
@@ -1099,14 +1087,14 @@ class TestBatch12(PdfArrangerTest):
         print_to_file = print_dialog.child(name="Print to File")
         print_to_file.grabFocus()
         print_to_file.click()
-        from dogtail import rawinput
         rawinput.keyCombo("Tab")
         # Open "file chooser" to set the output name
         rawinput.keyCombo("enter")
-        filechooser = self._app().child(roleName="file chooser")
+        filechooser = self._app().child(cls="GtkFileChooserDialog")
         output = os.path.join(self.__class__.tmp, 'output.pdf')
-        filechooser.child(roleName="text").text = output
-        filechooser.button("Select").click()
+        filechooser.child(roleName="text-box").text = output
+        # The button is named "Select" with GTK 3
+        filechooser.button("Save").click()
         self._wait_cond(lambda: filechooser.dead)
         print_dialog.button("Print").click()
         self._wait_cond(lambda: print_dialog.dead)
@@ -1141,7 +1129,7 @@ class TestBatch13(PdfArrangerTest):
         filechooser = self._import_file(filename)
         self._wait_cond(lambda: filechooser.dead)
         self.assertEqual(len(self._icons()), 4)
-        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(cls="GtkIconView").grabFocus()
         self._app().keyCombo("End")
         self._assert_page_size(215.9, 279.4)
 
@@ -1163,7 +1151,7 @@ class TestBatch14(PdfArrangerTest):
 
     def test_03_close(self):
         """Test close application"""
-        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(cls="GtkIconView").grabFocus()
         self._app().keyCombo("<ctrl>W")
         self.assertEqual(len(self._icons()), 0)
 
@@ -1177,7 +1165,7 @@ class TestBatch14(PdfArrangerTest):
         filechooser = self._import_file(filename2)
         self._wait_cond(lambda: filechooser.dead)
         self.assertEqual(len(self._icons()), 2)
-        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(cls="GtkIconView").grabFocus()
         self._app().keyCombo("End")
         self._assert_page_size(215.9, 279.4)
 
@@ -1196,13 +1184,14 @@ class TestBatch15(PdfArrangerTest):
         self._mainmenu("Preferences")
         dialog = self._app().child(roleName="dialog")
         imagepanel = dialog.child(name="Image Export")
-        checkboxes = self._find_by_role("check box", imagepanel)
+        checkboxes = self._find_by_role("checkbox", imagepanel)
         checkboxes[0].click()  # Greyscale
         checkboxes[1].click()  # Optimize
+        self._wait_cond(lambda: checkboxes[0].checked and checkboxes[1].checked)
         dialog.child(name="OK").click()
         self._wait_cond(lambda: dialog.dead)
         self._popupmenu(1, ["Rotate Left"])
-        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(cls="GtkIconView").grabFocus()
         self._popupmenu(None, ["Select", "Select All"])
         self._mainmenu(["Export", "Export Selection to Rasterized PDF (png)…"])
         self._save_as_chooser("pdf-image-001.pdf")
@@ -1214,7 +1203,7 @@ class TestBatch15(PdfArrangerTest):
         filechooser = self._import_file(filename)
         self._wait_cond(lambda: filechooser.dead)
         self.assertEqual(len(self._icons()), 4)
-        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(cls="GtkIconView").grabFocus()
         self._app().keyCombo("End")
         self._assert_page_size(279.4, 215.9)
 
@@ -1243,7 +1232,6 @@ class TestBatch16(PdfArrangerTest):
         self._wait_cond(lambda: dialog.dead)
 
     def test_04_find_prev(self):
-        from dogtail import rawinput
         rawinput.keyCombo("<ctrl>F")
         rawinput.typeText("tests")
         rawinput.keyCombo("<shift>F3")
@@ -1251,7 +1239,6 @@ class TestBatch16(PdfArrangerTest):
         self._assert_selected("3", 1)
 
     def test_05_find_next(self):
-        from dogtail import rawinput
         rawinput.keyCombo("<ctrl>A")
         rawinput.typeText("tes")
         rawinput.keyCombo("enter")
@@ -1263,7 +1250,6 @@ class TestBatch16(PdfArrangerTest):
         self._assert_selected("1", 1)
 
     def test_06_find_all(self):
-        from dogtail import rawinput
         rawinput.keyCombo("<ctrl>A")
         rawinput.typeText("te")
         self._mainmenu(["Find", "Find All"])
@@ -1271,6 +1257,135 @@ class TestBatch16(PdfArrangerTest):
         self._assert_selected("1-3", 3)
 
     def test_07_quit(self):
-        from dogtail import rawinput
         rawinput.keyCombo("esc")
         self._quit_without_saving()
+
+
+class TestBatch17(PdfArrangerTest):
+    """Test mouse interactions with the iconview and the select range dialog"""
+
+    def _icon_center(self, page):
+        x, y = self._icons()[page].position
+        w, h = self._icons()[page].size
+        return x + w / 2, y + h / 2
+
+    def _gap_between(self, left, right):
+        """Return a point between two icons of the same row"""
+        lx, ly = self._icons()[left].position
+        lw, lh = self._icons()[left].size
+        rx = self._icons()[right].position[0]
+        return (lx + lw + rx) / 2, ly + lh / 2
+
+    def test_01_import_pdf(self):
+        self._start(["tests/test.pdf", "tests/test.pdf"])
+        self._wait_cond(lambda: len(self._icons()) == 4)
+
+    def test_02_select_range(self):
+        self._mainmenu(["Select", "Select Range"])
+        dialog = self._app().child(roleName="dialog")
+        entry = dialog.child(roleName="text-box")
+        # Invalid characters and repeated separators are removed while typing
+        entry.typeText("1,,3--x4")
+        self._wait_cond(lambda: entry.text == "1,3-4")
+        dialog.child(name="OK").click()
+        self._wait_cond(lambda: dialog.dead)
+        self._assert_selected("1, 3-4", 3)
+
+    def test_03_shift_click(self):
+        self._icons()[0].click()
+        self._assert_selected("1", 1)
+        rawinput.holdKey("Shift_L")
+        self._icons()[2].click()
+        rawinput.releaseKey("Shift_L")
+        self._assert_selected("1-3", 3)
+        # Shift + ctrl + click toggles the selection of a single page
+        rawinput.holdKey("Shift_L")
+        rawinput.holdKey("Control_L")
+        self._icons()[1].click()
+        rawinput.releaseKey("Control_L")
+        rawinput.releaseKey("Shift_L")
+        self._assert_selected("1, 3", 2)
+
+    def test_04_ctrl_click_selected(self):
+        # Ctrl + click on a selected page deselects it
+        rawinput.holdKey("Control_L")
+        self._icons()[2].click()
+        rawinput.releaseKey("Control_L")
+        self._assert_selected("1", 1)
+
+    def test_05_drag_select(self):
+        # Press between two pages and drag to select a range of pages
+        rawinput.drag(self._gap_between(0, 1), self._icon_center(3))
+        self._wait_cond(lambda: self._status_text().startswith("Selected pages: 2-4"))
+        self._assert_selected("2-4", 3)
+
+    def test_06_scroll_and_pan(self):
+        iconview = self._iconview()
+        iconview.click(button=5)  # scroll down
+        iconview.click(button=4)  # scroll up
+        rawinput.holdKey("Alt_L")
+        iconview.click(button=5)  # scroll one row down
+        iconview.click(button=4)  # scroll one row up
+        rawinput.releaseKey("Alt_L")
+        rawinput.holdKey("Shift_L")
+        iconview.click(button=5)  # scroll horizontally
+        rawinput.releaseKey("Shift_L")
+        self._zoom(iconview, 2, zoom_in=True)
+        self._zoom(iconview, 2, zoom_in=False)
+        # Pan the view with the middle mouse button
+        x, y = iconview.center()
+        rawinput.drag((x, y), (x + 10, y + 20), button=2)
+        self.assertEqual(len(self._icons()), 4)
+
+    def test_07_drag_and_drop_move(self):
+        self._icons()[0].click()
+        self._assert_selected("1", 1)
+        # Drop page 1 between page 2 and page 3
+        rawinput.drag(self._icon_center(0), self._gap_between(1, 2), steps=20)
+        self._wait_cond(lambda: self._status_text().startswith("Selected pages: 2 "))
+        self.assertEqual(len(self._icons()), 4)
+        self._app().keyCombo("<ctrl>z")
+        self._wait_cond(lambda: len(self._icons()) == 4)
+
+    def test_08_drag_and_drop_copy(self):
+        self._icons()[0].click()
+        # Ctrl + drag and drop copies the page
+        rawinput.holdKey("Control_L")
+        rawinput.drag(self._icon_center(0), self._gap_between(1, 2), steps=20)
+        rawinput.releaseKey("Control_L")
+        self._wait_cond(lambda: len(self._icons()) == 5)
+
+    def test_09_double_click_zoom(self):
+        x, y = self._icon_center(0)
+        rawinput.click(x, y)
+        rawinput.click(x, y)
+        self._assert_selected("1", 1)
+
+    def test_10_fullscreen(self):
+        self._mainmenu(["View", "Fullscreen"])
+        self._app().keyCombo("F11")
+        self.assertEqual(len(self._icons()), 5)
+
+    def test_11_invalid_date(self):
+        self._mainmenu("Edit Properties")
+        dialog = self._app().child(roleName="dialog")
+        createdlab = dialog.child(roleName="cell", name="Created")
+        createdid = createdlab.parent.children.index(createdlab) + 1
+        createdlab.parent.children[createdid].keyCombo("enter")
+        rawinput.typeText("not a date")
+        rawinput.keyCombo("enter")
+        error = self._app().child(cls="GtkMessageDialog")
+        error.button("OK").click()
+        self._wait_cond(lambda: error.dead)
+        dialog.child(name="OK").click()
+        self._wait_cond(lambda: dialog.dead)
+
+    def test_12_quit_empty(self):
+        """Quitting with unsaved changes and no pages asks for a confirmation"""
+        self._app().keyCombo("<ctrl>a")
+        self._app().keyCombo("Delete")
+        self._wait_cond(lambda: len(self._icons()) == 0)
+        self._quit()
+        dialog = self._app().child(cls="GtkMessageDialog")
+        dialog.child(name="Quit").click()
+        self._process().wait(timeout=22)

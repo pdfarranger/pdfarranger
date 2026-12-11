@@ -14,15 +14,16 @@
 # with this program; if not, write to the Free Software Foundation, Inc.,
 # 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-from gi.repository import Gtk, Gdk, GObject
+from gi.repository import Gtk, Gdk, GLib, GObject
 import gettext
 import cairo
 import locale
 
 from math import pi
 
-from .core import Sides, Dims, PDFRenderer
+from .core import Sides, Dims, PDFRenderer, dialog_run, margins, box_pack_start
 from .exporter import get_in_memory_poppler_doc
+from .iconview import ControllerEvent
 
 _ = gettext.gettext
 
@@ -71,7 +72,7 @@ class _LinkedSpinButton(Gtk.SpinButton):
     def __output(self, _user_data):
         """ output signal handler to remove unneeded 0 """
         s = locale.format_string("%.8g", self.get_adjustment().get_value())
-        self.get_buffer().set_text(s, len(s))
+        self.set_text(s)
         return True
 
 
@@ -82,25 +83,27 @@ class _RadioStackSwitcher(Gtk.Box):
         super().__init__()
         self.props.orientation = Gtk.Orientation.VERTICAL
         self.set_spacing(margin)
-        self.props.margin = margin
+        self.set_properties(**margins(margin))
         self.radiogroup = []
         self.stack = Gtk.Stack()
         self.button_box = Gtk.Box()
         self.button_box.set_spacing(margin)
-        self.add(self.button_box)
-        self.add(self.stack)
+        self.append(self.button_box)
+        self.append(self.stack)
         self.selected_child = None
         self.selected_name = None
 
     def add_named(self, child, name, title):
-        radio = Gtk.RadioButton.new_with_label(None, title)
+        radio = Gtk.CheckButton(label=title)
         if len(self.radiogroup) > 0:
-            radio.join_group(self.radiogroup[-1])
+            radio.set_group(self.radiogroup[-1])
+        else:
+            radio.set_active(True)
         self.radiogroup.append(radio)
         radio.set_hexpand(True)
         radio.set_halign(Gtk.Align.CENTER)
         radio.connect("toggled", self.__radio_handler, name)
-        self.button_box.add(radio)
+        self.button_box.append(radio)
         self.stack.add_named(child, name)
         if self.selected_child is None:
             self.selected_child = child
@@ -119,13 +122,13 @@ class _RelativeScalingWidget(Gtk.Box):
     def __init__(self, current_scale, margin=10):
         super().__init__(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
         self.props.spacing = margin
-        self.add(Gtk.Label(label=_("Scale factor")))
+        self.append(Gtk.Label(label=_("Scale factor")))
         # Largest page size is 200 inch and smallest is 1 inch
         # so we can set a min and max
         self.entry = _LinkedSpinButton(100 / 200.0, 100 * 200.0, 1, 10)
         self.entry.set_activates_default(True)
-        self.add(self.entry)
-        self.add(Gtk.Label(label=_("%")))
+        self.append(self.entry)
+        self.append(Gtk.Label(label=_("%")))
         self.entry.set_value(current_scale * 100)
 
     def get_value(self):
@@ -134,10 +137,11 @@ class _RelativeScalingWidget(Gtk.Box):
 
 class PaperSizeWidget(Gtk.Grid):
     def __init__(self, size, margin=16):
-        super().__init__(margin=margin, row_spacing=8, column_spacing=8, row_homogeneous=True)
+        super().__init__(row_spacing=8, column_spacing=8, row_homogeneous=True,
+                         **margins(margin))
 
-        self.attach(Gtk.Label(_("Paper size"), halign=Gtk.Align.START), 1, 1, 1, 1)
-        self.combo = Gtk.ComboBoxText(margin=0)
+        self.attach(Gtk.Label(label=_("Paper size"), halign=Gtk.Align.START), 1, 1, 1, 1)
+        self.combo = Gtk.ComboBoxText()
         self.combo_changed_id = self.combo.connect('changed', self.paper_size_changed)
         self.papers = [Gtk.PaperSize.new_custom('Custom', _("Custom"), 0, 0, Gtk.Unit.MM)]
         paper_list = ['iso_a0', 'iso_a1', 'iso_a2', 'iso_a3', 'iso_a4', 'iso_a5', 'na_letter', 'na_legal', 'na_ledger']
@@ -161,20 +165,20 @@ class PaperSizeWidget(Gtk.Grid):
         self.attach(self.height_entry, 2, 3, 1, 1)
         self.attach(Gtk.Label(label=_("mm"), halign=Gtk.Align.START), 4, 3, 1, 1)
 
-        self.attach(Gtk.Label(_("Orientation"), halign=Gtk.Align.START), 1, 4, 1, 1)
-        self.port = Gtk.RadioButton(label=_("Portrait"), group=None)
-        self.land = Gtk.RadioButton(label=_("Landscape"), group=self.port)
-        self.port.connect('clicked', self.orientation_clicked)
+        self.attach(Gtk.Label(label=_("Orientation"), halign=Gtk.Align.START), 1, 4, 1, 1)
+        self.port = Gtk.CheckButton(label=_("Portrait"), active=True)
+        self.land = Gtk.CheckButton(label=_("Landscape"), group=self.port)
+        self.port.connect('toggled', self.orientation_clicked)
         box1 = Gtk.Box()
-        box1.pack_start(self.port, True, True, 0)
-        box1.pack_start(self.land, True, True, 0)
+        box_pack_start(box1, self.port, True, True, 0)
+        box_pack_start(box1, self.land, True, True, 0)
         self.attach(box1, 2, 4, 1, 1)
 
         box2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        box2.pack_start(Gtk.Label("┐"), True, True, 0)
+        box_pack_start(box2, Gtk.Label(label="┐"), True, True, 0)
         self.ratio_cb = Gtk.CheckButton(margin_top=1)
-        box2.pack_start(self.ratio_cb, True, True, 0)
-        box2.pack_start(Gtk.Label("┘"), True, True, 0)
+        box_pack_start(box2, self.ratio_cb, True, True, 0)
+        box_pack_start(box2, Gtk.Label(label="┘"), True, True, 0)
         self.attach(box2, 3, 2, 1, 2)
 
         if size is None:
@@ -182,13 +186,13 @@ class PaperSizeWidget(Gtk.Grid):
             self.ratio_cb.set_sensitive(False)
         else:
             self.ratio_cb.set_active(True)
-            self.ratio_cb.connect('clicked', self.width_changed)
+            self.ratio_cb.connect('toggled', self.width_changed)
 
         self.ratios = [size[0] / size[1], size[1] / size[0]]
         self.set_entry_size(size)
         self.select_paper_and_orientation()
         self.update_entry_limits()
-        self.ratio_cb.connect('clicked', self.update_entry_limits)
+        self.ratio_cb.connect('toggled', self.update_entry_limits)
 
     def update_entry_limits(self, _widget=None):
         r = self.ratios if self.ratio_cb.get_active() else [1, 1]
@@ -213,8 +217,10 @@ class PaperSizeWidget(Gtk.Grid):
         size = self.get_value(Gtk.Unit.MM)
         self.width_entry.set_range(25.4, 5080)
         self.height_entry.set_range(25.4, 5080)
-        self.set_entry_size(sorted(size, reverse=self.land.get_active()))
-        self.ratios.sort(reverse=self.land.get_active())
+        # The landscape button may not be active yet when the portrait button is deactivated
+        landscape = not self.port.get_active()
+        self.set_entry_size(sorted(size, reverse=landscape))
+        self.ratios.sort(reverse=landscape)
         self.update_entry_limits()
 
     def paper_size_changed(self, combo):
@@ -233,8 +239,11 @@ class PaperSizeWidget(Gtk.Grid):
             if paper.size in [size, size[::-1]]:
                 break
         self.combo.set_active(num)
-        self.port.set_active(size[0] < size[1])
-        self.land.set_active(size[0] > size[1])
+        # Like GTK 3 radio buttons: activate only, the other one is deactivated by the group
+        if size[0] < size[1]:
+            self.port.set_active(True)
+        elif size[0] > size[1]:
+            self.land.set_active(True)
 
     def set_entry_size(self, size):
         """Set entry size in mm"""
@@ -257,20 +266,21 @@ class _CropHideWidget(Gtk.Frame):
     opposite_sides = {'L': 'R', 'R': 'L', 'T': 'B', 'B': 'T'}
 
     def __init__(self, val, margin=12):
-        super().__init__(shadow_type=Gtk.ShadowType.NONE)
+        super().__init__()
+        self.add_css_class('flat')
         grid = Gtk.Grid(halign=Gtk.Align.CENTER)
         grid.set_column_spacing(margin)
         grid.set_row_spacing(margin)
-        grid.props.margin = margin
-        self.add(grid)
+        grid.set_properties(**margins(margin))
+        self.set_child(grid)
         label = Gtk.Label(
             label=_(
                 'Cropping/hiding does not remove any content '
                 'from the PDF file, it only hides it.'
             )
         )
-        label.props.margin = margin
-        label.set_line_wrap(True)
+        label.set_properties(**margins(margin))
+        label.set_wrap(True)
         label.set_max_width_chars(38)
         grid.attach(label, 0, 0, 3, 1)
         self.spin_changed_callback = None
@@ -283,8 +293,7 @@ class _CropHideWidget(Gtk.Frame):
         )
 
         for row, side in enumerate(_CropHideWidget.sides):
-            label = Gtk.Label(label=_CropHideWidget.side_names[side])
-            label.set_alignment(0.0, 0.5)
+            label = Gtk.Label(label=_CropHideWidget.side_names[side], xalign=0.0, yalign=0.5)
             grid.attach(label, 0, row + 1, 1, 1)
 
             adj = Gtk.Adjustment(
@@ -301,8 +310,7 @@ class _CropHideWidget(Gtk.Frame):
             self.spin_list.append(spin)
             grid.attach(spin, 1, row + 1, 1, 1)
 
-            label = Gtk.Label(label=units.pop(0))
-            label.set_alignment(0.0, 0.5)
+            label = Gtk.Label(label=units.pop(0), xalign=0.0, yalign=0.5)
             grid.attach(label, 2, row + 1, 1, 1)
 
     @staticmethod
@@ -336,10 +344,10 @@ class BaseDialog(Gtk.Dialog):
         )
         super().__init__(
             title=title,
-            parent=parent,
-            flags=Gtk.DialogFlags.MODAL,
-            buttons=buttons,
+            transient_for=parent,
+            modal=True,
         )
+        self.add_buttons(*buttons)
         self.set_default_response(Gtk.ResponseType.OK)
 
 
@@ -351,7 +359,7 @@ class ScaleDialog(BaseDialog):
         self.set_resizable(False)
         page = model.get_value(model.get_iter(selection[-1]), 0)
         paper_widget = PaperSizeWidget(page.size_in_mm(), margin=1)
-        paper_widget.attach(Gtk.Label(_("Fit mode"), halign=Gtk.Align.START), 1, 5, 1, 1)
+        paper_widget.attach(Gtk.Label(label=_("Fit mode"), halign=Gtk.Align.START), 1, 5, 1, 1)
         self.combo = Gtk.ComboBoxText()
         self.combo.append('SCALE', _("Scale"))
         self.combo.append('SCALE-ADD-MARG', _("Scale & Add margins"))
@@ -362,15 +370,15 @@ class ScaleDialog(BaseDialog):
         self.scale_stack = _RadioStackSwitcher(margin=15)
         self.scale_stack.add_named(paper_widget, "Fit", _("Fit to paper"))
         self.scale_stack.add_named(rel_widget, "Relative", _("Relative"))
-        pagesizeframe = Gtk.Frame(shadow_type=Gtk.ShadowType.NONE)
-        pagesizeframe.add(self.scale_stack)
-        self.vbox.pack_start(pagesizeframe, True, True, 0)
-        self.show_all()
+        pagesizeframe = Gtk.Frame()
+        pagesizeframe.add_css_class('flat')
+        pagesizeframe.set_child(self.scale_stack)
+        box_pack_start(self.get_content_area(), pagesizeframe, True, True, 0)
         self.selection = selection
 
     def run_get(self):
         """ Open the dialog and return the size value """
-        result = self.run()
+        result = dialog_run(self)
         val = None
         if result == Gtk.ResponseType.OK:
             s = self.scale_stack
@@ -442,11 +450,10 @@ class BlankPageDialog(BaseDialog):
         super().__init__(title=_("Insert Blank Page"), parent=window)
         self.set_resizable(False)
         self.paper_widget = PaperSizeWidget(size)
-        self.vbox.pack_start(self.paper_widget, True, True, 0)
-        self.show_all()
+        box_pack_start(self.get_content_area(), self.paper_widget, True, True, 0)
 
     def run_get(self):
-        result = self.run()
+        result = dialog_run(self)
         r = None
         if result == Gtk.ResponseType.OK:
             r = self.paper_widget.get_value()
@@ -471,11 +478,12 @@ class MergePagesDialog(BaseDialog):
         self.rows.set_activates_default(True)
         self.rows.connect('value-changed', self.on_sb_value_changed)
 
-        marg_lbl1 = Gtk.Label(_("Margin"), halign=Gtk.Align.START)
-        marg_lbl2 = Gtk.Label(_("mm"), halign=Gtk.Align.START)
-        cols_lbl1 = Gtk.Label(_("Columns"), halign=Gtk.Align.START)
-        rows_lbl1 = Gtk.Label(_("Rows"), halign=Gtk.Align.START)
-        grid1 = Gtk.Grid(column_spacing=12, row_spacing=12, margin=12, halign=Gtk.Align.CENTER)
+        marg_lbl1 = Gtk.Label(label=_("Margin"), halign=Gtk.Align.START)
+        marg_lbl2 = Gtk.Label(label=_("mm"), halign=Gtk.Align.START)
+        cols_lbl1 = Gtk.Label(label=_("Columns"), halign=Gtk.Align.START)
+        rows_lbl1 = Gtk.Label(label=_("Rows"), halign=Gtk.Align.START)
+        grid1 = Gtk.Grid(column_spacing=12, row_spacing=12, halign=Gtk.Align.CENTER,
+                         **margins(12))
         grid1.attach(marg_lbl1, 0, 1, 1, 1)
         grid1.attach(self.marg, 1, 1, 1, 1)
         grid1.attach(marg_lbl2, 2, 1, 1, 1)
@@ -483,31 +491,33 @@ class MergePagesDialog(BaseDialog):
         grid1.attach(self.cols, 1, 2, 1, 1)
         grid1.attach(rows_lbl1, 0, 3, 1, 1)
         grid1.attach(self.rows, 1, 3, 1, 1)
-        self.vbox.pack_start(grid1, False, False, 8)
+        vbox = self.get_content_area()
+        box_pack_start(vbox, grid1, False, False, 8)
 
-        self.hor = Gtk.RadioButton(label=_("Horizontal"), group=None)
-        vrt = Gtk.RadioButton(label=_("Vertical"), group=self.hor)
-        self.l_r = Gtk.RadioButton(label=_("Left to Right"), group=None)
-        r_l = Gtk.RadioButton(label=_("Right to Left"), group=self.l_r)
-        self.t_b = Gtk.RadioButton(label=_("Top to Bottom"), group=None)
-        b_t = Gtk.RadioButton(label=_("Bottom to Top"), group=self.t_b)
-        grid2 = Gtk.Grid(column_spacing=6, row_spacing=12, margin=12, halign=Gtk.Align.CENTER)
+        self.hor = Gtk.CheckButton(label=_("Horizontal"), active=True)
+        vrt = Gtk.CheckButton(label=_("Vertical"), group=self.hor)
+        self.l_r = Gtk.CheckButton(label=_("Left to Right"), active=True)
+        r_l = Gtk.CheckButton(label=_("Right to Left"), group=self.l_r)
+        self.t_b = Gtk.CheckButton(label=_("Top to Bottom"), active=True)
+        b_t = Gtk.CheckButton(label=_("Bottom to Top"), group=self.t_b)
+        grid2 = Gtk.Grid(column_spacing=6, row_spacing=12, halign=Gtk.Align.CENTER,
+                         **margins(12))
         grid2.attach(self.hor, 0, 1, 1, 1)
         grid2.attach(vrt, 1, 1, 1, 1)
         grid2.attach(self.l_r, 0, 2, 1, 1)
         grid2.attach(r_l, 1, 2, 1, 1)
         grid2.attach(self.t_b, 0, 3, 1, 1)
         grid2.attach(b_t, 1, 3, 1, 1)
-        frame1 = Gtk.Frame(label=_("Page Order"), margin=8)
-        frame1.add(grid2)
-        self.vbox.pack_start(frame1, False, False, 0)
+        frame1 = Gtk.Frame(label=_("Page Order"), **margins(8))
+        frame1.set_child(grid2)
+        box_pack_start(vbox, frame1, False, False, 0)
 
         t = "" if equal else _("Non-uniform page size - using max size")
-        warn_lbl = Gtk.Label(t, margin=8, wrap=True, width_chars=36, max_width_chars=36)
-        self.vbox.pack_start(warn_lbl, False, False, 0)
+        warn_lbl = Gtk.Label(label=t, wrap=True, width_chars=36, max_width_chars=36,
+                             **margins(8))
+        box_pack_start(vbox, warn_lbl, False, False, 0)
         self.size_lbl = Gtk.Label(halign=Gtk.Align.CENTER, margin_bottom=16)
-        self.vbox.pack_start(self.size_lbl, False, False, 0)
-        self.show_all()
+        box_pack_start(vbox, self.size_lbl, False, False, 0)
 
     def size_with_margin(self):
         width = self.size[0] + 2 * self.marg.get_value() * 72 / 25.4
@@ -527,7 +537,7 @@ class MergePagesDialog(BaseDialog):
 
     def run_get(self):
         self.cols.set_value(2)
-        result = self.run()
+        result = dialog_run(self)
         if result != Gtk.ResponseType.OK:
             self.destroy()
             return None
@@ -545,7 +555,8 @@ class MergePagesDialog(BaseDialog):
 
 class _OffsetWidget(Gtk.Frame):
     def __init__(self, offset):
-        super().__init__(shadow_type=Gtk.ShadowType.NONE)
+        super().__init__()
+        self.add_css_class('flat')
         self.spinb_x = Gtk.SpinButton.new_with_range(0, 100, 1)
         self.spinb_x.set_activates_default(True)
         self.spinb_x.set_digits(1)
@@ -556,18 +567,19 @@ class _OffsetWidget(Gtk.Frame):
         self.spinb_y.connect('value-changed', self.spinb_val_changed)
         self.spinb_changed_callback = None
 
-        lbl1_x = Gtk.Label(_("Horizontal offset"), halign=Gtk.Align.START)
-        lbl2_x = Gtk.Label(_("%"), halign=Gtk.Align.START)
-        lbl1_y = Gtk.Label(_("Vertical offset"), halign=Gtk.Align.START)
-        lbl2_y = Gtk.Label(_("%"), halign=Gtk.Align.START)
-        grid = Gtk.Grid(column_spacing=12, row_spacing=12, margin=12, halign=Gtk.Align.CENTER)
+        lbl1_x = Gtk.Label(label=_("Horizontal offset"), halign=Gtk.Align.START)
+        lbl2_x = Gtk.Label(label=_("%"), halign=Gtk.Align.START)
+        lbl1_y = Gtk.Label(label=_("Vertical offset"), halign=Gtk.Align.START)
+        lbl2_y = Gtk.Label(label=_("%"), halign=Gtk.Align.START)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=12, halign=Gtk.Align.CENTER,
+                        **margins(12))
         grid.attach(lbl1_x, 0, 1, 1, 1)
         grid.attach(self.spinb_x, 1, 1, 1, 1)
         grid.attach(lbl2_x, 2, 1, 1, 1)
         grid.attach(lbl1_y, 0, 2, 1, 1)
         grid.attach(self.spinb_y, 1, 2, 1, 1)
         grid.attach(lbl2_y, 2, 2, 1, 1)
-        self.add(grid)
+        self.set_child(grid)
 
         self.spinb_x.set_value(offset[0] * 100)
         self.spinb_y.set_value(offset[1] * 100)
@@ -682,37 +694,49 @@ class DrawingAreaWidget(Gtk.Box):
         self.draw_on_page = draw_on_page_func
         self.da = Gtk.DrawingArea()
         self.da.set_sensitive(False)
-        self.da.set_events(self.da.get_events()
-                              | Gdk.EventMask.BUTTON_PRESS_MASK
-                              | Gdk.EventMask.BUTTON_RELEASE_MASK
-                              | Gdk.EventMask.POINTER_MOTION_MASK)
-        self.da.connect('draw', self.on_draw)
-        self.da.connect('button-press-event', self.button_press_event)
-        self.da.connect('button-release-event', self.button_release_event)
-        self.da.connect('motion-notify-event', self.motion_notify_event)
-        self.da.connect('size_allocate', self.size_allocate)
+        self.da.set_draw_func(self.on_draw)
+        click_gesture = Gtk.GestureClick(button=0)
+        click_gesture.connect('pressed', self.button_press_event)
+        click_gesture.connect('released', self.button_release_event)
+        self.da.add_controller(click_gesture)
+        motion_controller = Gtk.EventControllerMotion()
+        motion_controller.connect('motion', self.motion_notify_event)
+        self.da.add_controller(motion_controller)
+        self.da.connect('resize', self.size_allocate)
 
         self.sw = Gtk.ScrolledWindow()
         self.sw.set_size_request(self.padding + 100, self.padding + 100)
-        self.sw.add(self.da)
-        self.sw.connect('size_allocate', self.draw_page)
-        self.sw.connect('scroll_event', self.sw_scroll_event)
-        self.sw.connect('leave_notify_event', self.sw_leave_notify_event)
-        self.pack_start(self.sw, True, True, 0)
+        self.sw.set_child(self.da)
+        self.sw_pointer = 0, 0
+        scroll_controller = Gtk.EventControllerScroll.new(
+            Gtk.EventControllerScrollFlags.BOTH_AXES)
+        scroll_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        scroll_controller.connect('scroll', self.sw_scroll_event)
+        self.sw.add_controller(scroll_controller)
+        sw_motion_controller = Gtk.EventControllerMotion()
+        sw_motion_controller.connect('motion', self.sw_motion_event)
+        sw_motion_controller.connect('leave', self.sw_leave_notify_event)
+        self.sw.add_controller(sw_motion_controller)
+        box_pack_start(self, self.sw, True, True, 0)
 
         if self.spinbutton_widget is not None:
             self.spinbutton_widget.set_spinb_changed_callback(self.draw_page)
-            self.pack_start(self.spinbutton_widget, False, False, 0)
-            cb = Gtk.CheckButton(label=_("Show values"), margin=12, halign=Gtk.Align.CENTER)
+            box_pack_start(self, self.spinbutton_widget, False, False, 0)
+            cb = Gtk.CheckButton(label=_("Show values"), halign=Gtk.Align.CENTER,
+                                 **margins(12))
             cb.connect('toggled', self.cb_show_val_toggled)
             cb.connect('realize', self.cb_realize)
-            self.pack_start(cb, False, False, 0)
+            box_pack_start(self, cb, False, False, 0)
 
     def cb_realize(self, _cb):
         self.spinbutton_widget.hide()
 
     def cb_show_val_toggled(self, cb):
         self.spinbutton_widget.set_visible(cb.get_active())
+
+    def sw_motion_event(self, _controller, x, y):
+        """Store the pointer location in the scrolled window"""
+        self.sw_pointer = x, y
 
     def store_pointer_location(self, sw, event):
         """Store pointer location relative to thumbnail and scrolled window."""
@@ -726,30 +750,28 @@ class DrawingAreaWidget(Gtk.Box):
         self.y_po_rel_thmb = thmb_y / (va.get_upper() - self.padding * 2)
         self.y_po_rel_sw = event.y / va.get_page_size()
 
-    def sw_scroll_event(self, sw, event):
+    def sw_scroll_event(self, controller, _dx, dy):
+        sw = self.sw
+        event = ControllerEvent(controller, *self.sw_pointer)
         if not event.state & Gdk.ModifierType.CONTROL_MASK:
             return Gdk.EVENT_PROPAGATE
         w = max(p.width_in_pixel() for [p] in self.damodel)
         h = max(p.height_in_pixel() for [p] in self.damodel)
         maxfactor = (80000000 / (w * h)) ** .5  # Limit zoom at about 304Mb
 
-        if event.direction == Gdk.ScrollDirection.SMOOTH:
-            factor = round(min(1 - event.get_scroll_deltas()[2] * 0.3, maxfactor), 2)
-        elif event.direction == Gdk.ScrollDirection.UP:
-            factor = round(min(1.3, maxfactor), 2)
-        elif event.direction == Gdk.ScrollDirection.DOWN:
-            factor = 0.7
-        else:
+        if dy == 0:
             return Gdk.EVENT_PROPAGATE
+        # A mouse wheel step is dy = +/-1 so the factor is 0.7 or 1.3
+        factor = round(min(1 - dy * 0.3, maxfactor), 2)
         self.store_pointer_location(sw, event)
         dpage = self.damodel[0][0]
         self.da.set_size_request((dpage.width_in_pixel() + self.padding * 2) * factor,
                                  (dpage.height_in_pixel() + self.padding * 2) * factor)
         return Gdk.EVENT_STOP
 
-    def size_allocate(self, _da, da_rect):
+    def size_allocate(self, _da, width, height):
         self.set_adjustment_values()
-        self.set_zoom(da_rect)
+        self.set_zoom(width, height)
         self.init_surface()
         self.silent_render()
 
@@ -765,10 +787,10 @@ class DrawingAreaWidget(Gtk.Box):
         sw_y = va.get_page_size() * self.y_po_rel_sw
         va.set_value(self.padding + thmb_y - sw_y)
 
-    def set_zoom(self, da_rect):
+    def set_zoom(self, width, height):
         dpage = self.damodel[0][0]
-        thmb_max_w = da_rect.width - self.padding * 2
-        thmb_max_h = da_rect.height - self.padding * 2
+        thmb_max_w = width - self.padding * 2
+        thmb_max_h = height - self.padding * 2
         zoom_x = thmb_max_w / dpage.width_in_points()
         zoom_y = thmb_max_h / dpage.height_in_points()
         for [page] in self.damodel:
@@ -804,14 +826,16 @@ class DrawingAreaWidget(Gtk.Box):
         page.thumbnail = thumbnail
         self.draw_page()
 
-    def button_press_event(self, _darea, event):
+    def button_press_event(self, gesture, n_press, x, y):
+        event = ControllerEvent(gesture, x, y, n_press)
         self.click_pos = event.x, event.y
         if event.button == 2:
             self.set_cursor('move')
         elif event.button == 1 and self.spinbutton_widget is not None:
             self.click_val = self.spinbutton_widget.get_val()
 
-    def button_release_event(self, _darea, event):
+    def button_release_event(self, gesture, n_press, x, y):
+        event = ControllerEvent(gesture, x, y, n_press)
         sc = self.get_suggested_cursor(event)
         self.set_cursor(sc)
 
@@ -851,10 +875,10 @@ class DrawingAreaWidget(Gtk.Box):
     def set_cursor(self, cursor_name):
         if cursor_name != self.cursor_name:
             self.cursor_name = cursor_name
-            cursor = Gdk.Cursor.new_from_name(Gdk.Display.get_default(), cursor_name)
-            self.get_window().set_cursor(cursor)
+            self.set_cursor_from_name(cursor_name)
 
-    def motion_notify_event(self, _darea, event):
+    def motion_notify_event(self, controller, x, y):
+        event = ControllerEvent(controller, x, y)
         if event.state & Gdk.ModifierType.BUTTON2_MASK:
             self.pan_view(event)
             self.set_cursor('move')
@@ -895,7 +919,8 @@ class DrawingAreaWidget(Gtk.Box):
         self.silent_render()
         self.draw_page()
 
-    def sw_leave_notify_event(self, _sw, event):
+    def sw_leave_notify_event(self, controller):
+        event = ControllerEvent(controller)
         if event.state & Gdk.ModifierType.BUTTON1_MASK:
             return
         self.set_cursor('default')
@@ -905,7 +930,7 @@ class DrawingAreaWidget(Gtk.Box):
         ah = self.da.get_allocated_height()
         self.surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, aw, ah)
 
-    def on_draw(self, da, cr):
+    def on_draw(self, da, cr, _width, _height):
         if self.surface is not None:
             cr.set_source_surface(self.surface, 0, 0)
             cr.paint()
@@ -998,10 +1023,7 @@ class DrawingAreaWidget(Gtk.Box):
             cr.stroke()
 
         # Invalidate region
-        ha = self.sw.get_hadjustment()
-        va = self.sw.get_vadjustment()
-        r = ha.get_value(), va.get_value(), ha.get_page_size(), va.get_page_size()
-        self.da.queue_draw_area(*r)
+        self.da.queue_draw()
 
 
 class CropHideDialog():
@@ -1019,9 +1041,9 @@ class CropHideDialog():
         prepend_butt = (_("_Revert"), Gtk.ResponseType.REJECT, _("_Apply"), Gtk.ResponseType.APPLY)
         d = BaseDialog(title, window, prepend_butt)
         d.connect('response', self.on_response, selection, init_values, is_unsaved, update_val_func)
-        d.vbox.pack_start(dawidget, True, True, 0)
+        box_pack_start(d.get_content_area(), dawidget, True, True, 0)
         d.set_size_request(350, 500)
-        d.show_all()
+        d.present()
 
     def draw_on_page(self, cr, dx, dy, dw, dh, _damodel):
         """Draw on the thumbnail page."""
@@ -1074,9 +1096,8 @@ class PastePageLayerDialog():
         self.spinbutton_widget.set_model(dawidget.damodel)
 
         self.dialog = BaseDialog(title, window)
-        self.dialog.vbox.pack_start(dawidget, True, True, 0)
+        box_pack_start(self.dialog.get_content_area(), dawidget, True, True, 0)
         self.dialog.set_size_request(350, 500)
-        self.dialog.show_all()
 
     def draw_on_page(self, cr, dx, dy, dw, dh, damodel):
         """Draw on the thumbnail page."""
@@ -1113,7 +1134,7 @@ class PastePageLayerDialog():
         The offset is the fraction of space positioned at left and top of the pasted layer,
         where space is the difference in width and height between the layer and the page.
         """
-        result = self.dialog.run()
+        result = dialog_run(self.dialog)
         r = None
         if result == Gtk.ResponseType.OK:
             offset = self.spinbutton_widget.get_diff_offset()
@@ -1133,10 +1154,9 @@ class RangeSelectDialog(BaseDialog):
         grid = Gtk.Grid()
         grid.set_column_spacing(margin)
         grid.set_row_spacing(margin)
-        grid.props.margin = margin
-        range_frame.add(grid)
-        label = Gtk.Label(label=_("Select range of pages: "))
-        label.set_alignment(0.0, 0.5)
+        grid.set_properties(**margins(margin))
+        range_frame.set_child(grid)
+        label = Gtk.Label(label=_("Select range of pages: "), xalign=0.0, yalign=0.5)
         grid.attach(label, 0, 0, 1, 1)
         self.range_entry_widget = Gtk.Entry()
         grid.attach(self.range_entry_widget, 1, 0, 1, 1)
@@ -1147,27 +1167,41 @@ class RangeSelectDialog(BaseDialog):
                     'e.g. : "1,3,5-7,9"'
                 )
         )
-        label.props.margin = margin
-        label.set_line_wrap(True)
+        label.set_properties(**margins(margin))
+        label.set_wrap(True)
         label.set_max_width_chars(38)
         grid.attach(label, 0, 1, 2, 1)
-        self.vbox.pack_start(range_frame, False, False, 0)
-        self.show_all()
+        box_pack_start(self.get_content_area(), range_frame, False, False, 0)
         # Connect "changed" signal to function for checking user input
         self.range_entry_widget.connect('changed', self.on_changed)
         self.range_entry_widget.set_activates_default(True)
 
     def run_get(self):
         """ Open the dialog and return the selected range"""
-        result = self.run()
+        result = dialog_run(self)
         selected_range = None
         if result == Gtk.ResponseType.OK:
             selected_range = self.range_entry_widget.get_text()
         self.destroy()
         return selected_range
 
-    def on_changed(self, *args):
-        # Check each user entry to be one of the valid ones '0123456789,- '
-        text = self.range_entry_widget.get_text()
+    @staticmethod
+    def filter_range(text):
+        """Keep only the valid characters '0123456789,- ' and remove repeated separators"""
         text = text.replace('--', '-').replace(',,', ',').replace('  ', ' ')
-        self.range_entry_widget.set_text(''.join([char for char in text if char in '0123456789,- ']))
+        return ''.join([char for char in text if char in '0123456789,- '])
+
+    def on_changed(self, *args):
+        # GTK 4 moves the cursor after the "changed" signal, so changing the text here would
+        # put the next typed characters at the wrong position. Filter it once GTK is done.
+        GLib.idle_add(self.filter_entry_text)
+
+    def filter_entry_text(self):
+        entry = self.range_entry_widget
+        text = entry.get_text()
+        new_text = self.filter_range(text)
+        if new_text != text:  # GTK 4 emits "changed" even if the text is the same
+            position = len(self.filter_range(text[:entry.get_position()]))
+            entry.set_text(new_text)
+            entry.set_position(position)
+        return GLib.SOURCE_REMOVE

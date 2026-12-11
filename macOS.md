@@ -26,12 +26,12 @@ You may consider set up [nix-darwin](https://github.com/LnL7/nix-darwin).
 If you want to run pdfarranger without nix, you can install dependencies manually ([Homebrew](https://brew.sh/) / [MacPort](https://www.macports.org/) / etc.). 
 
 You'll need
-1. [GTK3](https://docs.gtk.org/gtk3/)  
+1. [GTK4](https://docs.gtk.org/gtk4/)  
 2. [gettext](https://www.gnu.org/software/gettext/)  
 
 
 After installation, set two environment variables:  
-1. `GSETTINGS_SCHEMA_DIR`:  The file `$GSETTINGS_SCHEMA_DIR/org.gtk.Settings.FileChooser.gschema.xml` should exist.  
+1. `GSETTINGS_SCHEMA_DIR`:  The file `$GSETTINGS_SCHEMA_DIR/org.gtk.gtk4.Settings.FileChooser.gschema.xml` should exist.  
 2. `DYLD_LIBRARY_PATH`: The file `$DYLD_LIBRARY_PATH/libintl.8.dylib` should exist.  
 
 Finally, you can run

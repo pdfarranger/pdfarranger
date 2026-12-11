@@ -16,7 +16,49 @@
 
 from gi.repository import Gtk
 from gi.repository import Gdk
+from gi.repository import Graphene
 from math import pi
+
+
+def widget_to_bin_coords(iconview, x, y):
+    """Replacement for Gtk.IconView.convert_widget_to_bin_window_coords() (GTK 3)"""
+    return (x + iconview.get_hadjustment().get_value(),
+            y + iconview.get_vadjustment().get_value())
+
+
+class ControllerEvent:
+    """Event data of an event controller with a GTK 3 Gdk.Event like interface"""
+
+    def __init__(self, controller, x=0, y=0, n_press=1, keyval=None):
+        self.controller = controller
+        self.x = x
+        self.y = y
+        self.n_press = n_press
+        self.keyval = keyval
+        self.state = controller.get_current_event_state()
+        self.time = controller.get_current_event_time()
+        self.button = 0
+        if isinstance(controller, Gtk.GestureSingle):
+            self.button = controller.get_current_button()
+
+
+class IconView(Gtk.IconView):
+    """A Gtk.IconView which reports its size allocation (no size-allocate signal in GTK 4)"""
+
+    def __init__(self, model, size_allocate_callback):
+        super().__init__(model=model)
+        self.size_allocate_callback = size_allocate_callback
+
+    def do_size_allocate(self, width, height, baseline):
+        Gtk.IconView.do_size_allocate(self, width, height, baseline)
+        self.size_allocate_callback(self, width, height)
+
+    def get_cell_rect(self, path, cell=None):
+        """Like Gtk.IconView.get_cell_rect() but in widget coordinates as in GTK 3"""
+        found, rect = Gtk.IconView.get_cell_rect(self, path, cell)
+        rect.x -= int(self.get_hadjustment().get_value())
+        rect.y -= int(self.get_vadjustment().get_value())
+        return found, rect
 
 
 class CellRendererImage(Gtk.CellRenderer):
@@ -43,9 +85,11 @@ class CellRendererImage(Gtk.CellRenderer):
 
         return w0, h0, w1, h1, w2, h2, rotation
 
-    def do_render(self, window, _widget, _background_area, cell_area, _expose_area):
+    def do_snapshot(self, snapshot, _widget, _background_area, cell_area, _flags):
         if not self.page.thumbnail:
             return
+        bounds = Graphene.Rect().init(cell_area.x, cell_area.y, cell_area.width, cell_area.height)
+        window = snapshot.append_cairo(bounds)
 
         w0, h0, w1, h1, w2, h2, rotation = self.get_geometry()
         th = int(2 * self.th1 + self.th2)
@@ -100,20 +144,21 @@ class CellRendererImage(Gtk.CellRenderer):
             window.rectangle(rx, ry, rw, rh)
         window.stroke()
 
-    def do_get_size(self, _widget, cell_area=None):
-        x = y = 0
+    def get_size(self):
         th = int(2 * self.th1 + self.th2)
         w = self.page.width_in_pixel() + th
         h = self.page.height_in_pixel() + th
-
-        if cell_area and w > 0 and h > 0:
-            x = self.get_property('xalign') * (
-                    cell_area.width - w - self.get_property('xpad'))
-            y = self.get_property('yalign') * (
-                    cell_area.height - h - self.get_property('ypad'))
         w += 2 * self.get_property('xpad')
         h += 2 * self.get_property('ypad')
-        return int(x), int(y), w, h
+        return int(w), int(h)
+
+    def do_get_preferred_width(self, _widget):
+        w = self.get_size()[0]
+        return w, w
+
+    def do_get_preferred_height(self, _widget):
+        h = self.get_size()[1]
+        return h, h
 
 
 class IconviewCursor(object):
@@ -215,7 +260,7 @@ class IconviewCursor(object):
         self.iconview.unselect_path(cursor_path)
         if len(self.model) > 1 and not self.cursor_is_visible:
             step = 1 if self.iconview.get_item_column(cursor_path) == 0 else -1
-            self.iconview.emit('move-cursor', Gtk.MovementStep.VISUAL_POSITIONS, step)
+            self.iconview.emit('move-cursor', Gtk.MovementStep.VISUAL_POSITIONS, step, False, False)
             self.cursor_is_visible = True
             self.iconview.unselect_all()
         cursor_path_new = Gtk.TreePath.new_from_indices([self.cursor_page_nr_new])
@@ -255,7 +300,7 @@ class IconviewCursor(object):
         cursor_path_new = Gtk.TreePath.new_from_indices([self.cursor_page_nr_new])
         cell_rect = self.iconview.get_cell_rect(cursor_path_new)[1]
         cell_height = cell_rect.height
-        cell_y = self.iconview.convert_widget_to_bin_window_coords(cell_rect.x, cell_rect.y)[1]
+        cell_y = widget_to_bin_coords(self.iconview, cell_rect.x, cell_rect.y)[1]
         sw_height = self.app.sw.get_allocated_height()
         columns_nr = self.iconview.get_columns()
         up = self.cursor_page_nr_new < self.cursor_page_nr
@@ -375,7 +420,7 @@ class IconviewDragSelect:
         if last.width < 50:
             # Avoid seg fault if calling get_path_at_pos before iconview is ready
             return None
-        last_x, last_y = self.iconview.convert_widget_to_bin_window_coords(last.x, last.y)
+        last_x, last_y = widget_to_bin_coords(self.iconview, last.x, last.y)
         x_step = last.width - 2 * self.iconview.get_item_padding() - 1
         y_step = self.iconview.get_row_spacing() + 2 * self.iconview.get_item_padding() + 1
         search_pos = [('XY', x, y),
@@ -417,8 +462,7 @@ class IconviewDragSelect:
         """Set the cursor type specified by cursor_name."""
         if cursor_name == self.cursor_name_old:
             return
-        cursor = Gdk.Cursor.new_from_name(Gdk.Display.get_default(), cursor_name)
-        self.iconview.get_window().set_cursor(cursor)
+        self.iconview.set_cursor_from_name(cursor_name)
         self.cursor_name_old = cursor_name
 
     def end(self):
@@ -436,8 +480,7 @@ class IconviewPanView:
 
     def click(self, event):
         self.cursor_name = 'move'
-        cursor = Gdk.Cursor.new_from_name(Gdk.Display.get_default(), self.cursor_name)
-        self.iconview.get_window().set_cursor(cursor)
+        self.iconview.set_cursor_from_name(self.cursor_name)
         self.click_x = event.x
         self.click_y = event.y
 
@@ -451,5 +494,4 @@ class IconviewPanView:
         if self.cursor_name == 'default':
             return
         self.cursor_name = 'default'
-        cursor = Gdk.Cursor.new_from_name(Gdk.Display.get_default(), self.cursor_name)
-        self.iconview.get_window().set_cursor(cursor)
+        self.iconview.set_cursor_from_name(self.cursor_name)

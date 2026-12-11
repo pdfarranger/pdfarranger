@@ -39,6 +39,7 @@ import packaging.version as version
 from typing import NamedTuple, Optional, Tuple, Union
 import gettext
 import gi
+gi.require_version("Gtk", "4.0")
 from gi.repository import GObject, GLib, Gtk, Gio
 
 gi.require_version("Poppler", "0.18")
@@ -448,40 +449,128 @@ class _UnknownPasswordException(Exception):
     pass
 
 
+def dialog_run(dialog):
+    """Show a dialog and wait for its response in a recursive main loop.
+
+    Replacement for Gtk.Dialog.run() and Gtk.NativeDialog.run() which have been
+    removed in GTK 4. Closing the window returns Gtk.ResponseType.DELETE_EVENT.
+    """
+    loop = GLib.MainLoop()
+    response = Gtk.ResponseType.NONE
+
+    def on_response(_dialog, r):
+        nonlocal response
+        response = r
+        loop.quit()
+
+    def on_close_request(_dialog):
+        nonlocal response
+        response = Gtk.ResponseType.DELETE_EVENT
+        loop.quit()
+        return True
+
+    handlers = [dialog.connect('response', on_response)]
+    dialog.set_modal(True)
+    if isinstance(dialog, Gtk.Window):
+        handlers.append(dialog.connect('close-request', on_close_request))
+        dialog.present()
+    else:
+        dialog.show()
+    loop.run()
+    for h in handlers:
+        dialog.disconnect(h)
+    return response
+
+
+def wait_async(start, finish, timeout=30):
+    """Run an asynchronous GIO style operation synchronously.
+
+    start(cancellable, callback) must start the operation and finish(source, result)
+    must return its result. Return None if the operation failed or did not finish within
+    timeout seconds (like GTK 3 which aborted clipboard requests after 30 seconds).
+    """
+    loop = GLib.MainLoop()
+    result = None
+    cancellable = Gio.Cancellable()
+
+    def callback(source, res):
+        nonlocal result
+        try:
+            value = finish(source, res)
+        except GLib.Error:
+            value = None
+        if not cancellable.is_cancelled():
+            result = value
+            loop.quit()
+
+    def on_timeout():
+        # The X11 backend does not always honor the cancellable so do not wait for it
+        cancellable.cancel()
+        loop.quit()
+        return False
+
+    timeout_id = GLib.timeout_add_seconds(timeout, on_timeout)
+    start(cancellable, callback)
+    loop.run()
+    if not cancellable.is_cancelled():
+        GLib.source_remove(timeout_id)
+    return result
+
+
+def margins(margin):
+    """Keyword arguments to set all margins of a widget (GTK 4 has no 'margin' property)"""
+    return dict(margin_start=margin, margin_end=margin, margin_top=margin, margin_bottom=margin)
+
+
+def box_pack_start(box, child, expand=False, _fill=True, padding=0):
+    """Replacement for GTK 3 Gtk.Box.pack_start()"""
+    if box.get_orientation() == Gtk.Orientation.VERTICAL:
+        child.set_vexpand(expand)
+        if padding:
+            child.set_margin_top(child.get_margin_top() + padding)
+            child.set_margin_bottom(child.get_margin_bottom() + padding)
+    else:
+        child.set_hexpand(expand)
+        if padding:
+            child.set_margin_start(child.get_margin_start() + padding)
+            child.set_margin_end(child.get_margin_end() + padding)
+    box.append(child)
+
+
 class PasswordDialog(Gtk.Dialog):
     def __init__(self, parent, filename):
         super().__init__(
             title=_("Password required"),
-            parent=parent,
-            flags=Gtk.DialogFlags.MODAL,
-            buttons=(
-                _("_Cancel"),
-                Gtk.ResponseType.CANCEL,
-                _("_OK"),
-                Gtk.ResponseType.OK,
-            ),
+            transient_for=parent,
+            modal=True,
+        )
+        self.add_buttons(
+            _("_Cancel"),
+            Gtk.ResponseType.CANCEL,
+            _("_OK"),
+            Gtk.ResponseType.OK,
         )
         self.set_default_response(Gtk.ResponseType.OK)
         bottommsg = _("The password will be remembered until you close PDF Arranger.")
         topmsg = _("The document “{}” is locked and requires a password before it can be opened.")
         label = Gtk.Label(label=topmsg.format(filename))
         label.set_max_width_chars(len(bottommsg)-6)
-        label.set_line_wrap(True)
+        label.set_wrap(True)
         label.set_size_request(0, -1)
-        self.vbox.pack_start(label, False, False, 12)
+        vbox = self.get_content_area()
+        box_pack_start(vbox, label, False, False, 12)
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         self.entry = Gtk.Entry()
         self.entry.set_visibility(False)
         self.entry.set_activates_default(True)
-        box.pack_start(Gtk.Label(label=_("Password")), False, False, 6)
-        box.pack_start(self.entry, True, True, 6)
-        self.vbox.pack_start(box, True, True, 0)
-        self.vbox.pack_start(Gtk.Label(label=bottommsg), False, False, 12)
+        box_pack_start(box, Gtk.Label(label=_("Password")), False, False, 6)
+        box_pack_start(box, self.entry, True, True, 6)
+        box_pack_start(vbox, box, True, True, 0)
+        box_pack_start(vbox, Gtk.Label(label=bottommsg), False, False, 12)
         self.set_resizable(False)
 
     def get_password(self):
-        self.show_all()
-        r = self.run()
+        r = dialog_run(self)
         t = self.entry.props.text
         self.destroy()
         if r == Gtk.ResponseType.OK:

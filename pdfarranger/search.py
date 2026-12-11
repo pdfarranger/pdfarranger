@@ -14,7 +14,7 @@
 # with this program; if not, write to the Free Software Foundation, Inc.,
 # 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-from gi.repository import Gtk, Gdk
+from gi.repository import Gtk, Gdk, GLib
 import gettext
 
 from .core import Sides
@@ -29,29 +29,31 @@ class SearchBarWidget(Gtk.SearchBar):
         super().__init__(show_close_button=True)
         self.button_box = Gtk.Box(homogeneous=True, halign=Gtk.Align.START, margin_start=6)
 
-        button_prev = Gtk.Button.new_from_icon_name('go-up-symbolic', True)
+        button_prev = Gtk.Button.new_from_icon_name('go-up-symbolic')
         button_prev.set_tooltip_text(_("Find Previous"))
         button_prev.connect('clicked', self.find_sequent, -1)
-        self.button_box.pack_start(button_prev, True, True, 0)
+        self.button_box.append(button_prev)
 
-        button_next = Gtk.Button.new_from_icon_name('go-down-symbolic', True)
+        button_next = Gtk.Button.new_from_icon_name('go-down-symbolic')
         button_next.set_tooltip_text(_("Find Next"))
         button_next.connect('clicked', self.find_sequent, 1)
-        self.button_box.pack_start(button_next, True, True, 0)
+        self.button_box.append(button_next)
 
         button_all = Gtk.Button(label=_("All"))
         button_all.set_tooltip_text(_("Find All"))
         button_all.connect('clicked', self.find_all)
-        self.button_box.pack_start(button_all, True, True, 0)
+        self.button_box.append(button_all)
 
-        self.entry = Gtk.SearchEntry(width_chars=32)
-        self.entry.connect('search_changed', self.enable_actions)
+        # Gtk.SearchEntry has no progress bar in GTK 4
+        self.entry = Gtk.Entry(width_chars=32, hexpand=True,
+                               primary_icon_name='edit-find-symbolic')
+        self.entry.connect('changed', self.enable_actions)
         entry_tools = Gtk.Box()
-        entry_tools.pack_start(self.entry, True, True, 0)
-        entry_tools.pack_start(self.button_box, True, True, 0)
+        entry_tools.append(self.entry)
+        entry_tools.append(self.button_box)
         entry_tools.connect('unmap', self.close)
 
-        self.add(entry_tools)
+        self.set_child(entry_tools)
         self.connect_entry(self.entry)
         self.window = window
         self.iconview = iconview
@@ -69,33 +71,51 @@ class SearchBarWidget(Gtk.SearchBar):
     def reveal(self):
         if not self.get_search_mode():
             self.entry.set_text(self.text_old)
-            self.entry.grab_focus()
+            # GTK 4 can only give the focus to a mapped widget
             self.set_search_mode(True)
+            self.focus_entry(self.entry.grab_focus)
         else:
-            self.entry.grab_focus_without_selecting()
+            self.focus_entry(self.entry.grab_focus_without_selecting)
+
+    def focus_entry(self, grab_focus):
+        if self.entry.get_mapped():
+            grab_focus()
+            return
+
+        def on_map(entry):
+            entry.disconnect(handler)
+            grab_focus()
+        handler = self.entry.connect('map', on_map)
+
+    def entry_has_focus(self):
+        focus = self.window.get_focus()
+        return focus is not None and (focus == self.entry or focus.is_ancestor(self.entry))
 
     def handle_event(self, event):
-        """Forward key press events to entry"""
+        """Prevent that key press events for the entry trigger shortcuts"""
         handled = False
         if self.get_search_mode():
             if event.keyval == Gdk.KEY_Escape:
                 handled = True
                 self.set_search_mode(False)
-            elif self.entry.has_focus():
-                handled = True
-                if event.state & Gdk.ModifierType.CONTROL_MASK and event.keyval == Gdk.KEY_x:
-                    self.entry.cut_clipboard()
-                elif event.state & Gdk.ModifierType.CONTROL_MASK and event.keyval == Gdk.KEY_c:
-                    self.entry.copy_clipboard()
-                elif event.state & Gdk.ModifierType.CONTROL_MASK and event.keyval == Gdk.KEY_v:
-                    self.entry.paste_clipboard()
-                elif event.state & Gdk.ModifierType.CONTROL_MASK and event.keyval == Gdk.KEY_a:
-                    self.entry.grab_focus()
+            elif self.entry_has_focus():
+                if event.state & Gdk.ModifierType.CONTROL_MASK and event.keyval in [Gdk.KEY_a, Gdk.KEY_A]:
+                    handled = True
+                    self.entry.select_region(0, -1)
                 elif event.keyval in [Gdk.KEY_Return, Gdk.KEY_KP_Enter]:
+                    handled = True
                     self.find_sequent(step=1)
-                else:
-                    handled = self.entry.handle_event(event)
+                elif not event.state & Gdk.ModifierType.CONTROL_MASK or event.keyval in [
+                        Gdk.KEY_x, Gdk.KEY_c, Gdk.KEY_v, Gdk.KEY_z, Gdk.KEY_y]:
+                    # Let the entry handle the key press but not application shortcuts
+                    handled = self.forward_to_entry(event)
         return handled
+
+    def forward_to_entry(self, event):
+        """Forward a key press event to the entry before shortcuts are activated"""
+        if Gdk.KEY_F1 <= event.keyval <= Gdk.KEY_F35:
+            return False
+        return event.controller.forward(self.entry.get_delegate())
 
     def enable_actions(self, _widget=None):
         enable = (self.entry.get_text() and self.get_search_mode() or
@@ -229,8 +249,9 @@ class SearchBarWidget(Gtk.SearchBar):
         return rectangles
 
     def abort(self, event_cnt):
-        while Gtk.events_pending():
-            Gtk.main_iteration()
+        context = GLib.MainContext.default()
+        while context.pending():
+            context.iteration(False)
         closed = not self.get_search_mode()
         cleared = not self.entry.get_text()
         old_event = self.event_cnt > event_cnt

@@ -43,7 +43,7 @@ def addlocale(name):
             addfile(os.path.relpath(path, sys.prefix))
 
 
-addlocale("gtk30")
+addlocale("gtk40")
 
 
 def addicons():
@@ -94,7 +94,7 @@ def addicons():
 
 required_dlls = [
     'poppler-glib-8',
-    'handy-1-0',
+    'adwaita-1-0',
 ]
 
 for dll in required_dlls:
@@ -102,8 +102,10 @@ for dll in required_dlls:
     include_files.append((os.path.join(sys.prefix, 'bin', fn), fn))
 
 required_gi_namespaces = [
-    "Gtk-3.0",
-    "Gdk-3.0",
+    "Gtk-4.0",
+    "Gdk-4.0",
+    "Gsk-4.0",
+    "Graphene-1.0",
     "cairo-1.0",
     "Pango-1.0",
     "GObject-2.0",
@@ -111,10 +113,9 @@ required_gi_namespaces = [
     "Gio-2.0",
     "GdkPixbuf-2.0",
     "GModule-2.0",
-    "Atk-1.0",
     "Poppler-0.18",
     "HarfBuzz-0.0",
-    "Handy-1",
+    "Adw-1",
     "freetype2-2.0",
 ]
 
