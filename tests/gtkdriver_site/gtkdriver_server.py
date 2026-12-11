@@ -11,6 +11,7 @@ accessed from the main thread through GLib.idle_add.
 """
 
 import atexit
+import contextlib
 import json
 import os
 import socket
@@ -19,8 +20,8 @@ import threading
 import time
 import traceback
 
-_loop_running = False
-_loop_check_posted = False
+_loop_running = threading.Event()  # set when the GLib main loop runs
+_loop_check_posted = threading.Event()  # set when the main loop check was posted
 _widgets = {}  # node id -> widget
 _widget_ids = {}  # hash(widget) -> node id
 _shown_since = {}  # hash(surface) -> time when the surface was mapped
@@ -43,10 +44,9 @@ def start(directory):
 
 
 def _remove(path):
-    try:
+    # The socket file may already have been removed
+    with contextlib.suppress(OSError):
         os.unlink(path)
-    except OSError:
-        pass
 
 
 def _accept(server):
@@ -77,18 +77,16 @@ def _dispatch(request):
 
 def _ping():
     """Report if the GLib main loop of the application is running"""
-    global _loop_check_posted
-    if not _loop_running and not _loop_check_posted and "gi.repository.Gtk" in sys.modules:
+    if not _loop_running.is_set() and not _loop_check_posted.is_set() and "gi.repository.Gtk" in sys.modules:
         from gi.repository import GLib
 
         def loop_is_running():
-            global _loop_running
-            _loop_running = True
+            _loop_running.set()
             return False
 
-        _loop_check_posted = True
+        _loop_check_posted.set()
         GLib.idle_add(loop_is_running)
-    return {"pid": os.getpid(), "loop_running": _loop_running}
+    return {"pid": os.getpid(), "loop_running": _loop_running.is_set()}
 
 
 def _call_in_main_thread(function, timeout=60):

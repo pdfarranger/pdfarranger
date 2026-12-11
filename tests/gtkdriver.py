@@ -16,6 +16,7 @@ The API is close to the dogtail one: Driver.apps() is like dogtail.tree.root.app
 and Node has child(), findChildren(), click(), keyCombo(), typeText(), text, dead, ...
 """
 
+import contextlib
 import glob
 import json
 import os
@@ -396,10 +397,9 @@ class App(_Searchable):
     def _close(self):
         for c in (self._stream, self._connection):
             if c is not None:
-                try:
+                # The application may already have closed the connection
+                with contextlib.suppress(OSError):
                     c.close()
-                except OSError:
-                    pass
         self._stream = self._connection = None
 
     def ping(self):
