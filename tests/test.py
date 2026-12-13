@@ -40,7 +40,7 @@ Some tips:
 
 Example of how to run the test locally:
 python3 -X tracemalloc -u -m unittest -v -f tests.test # run whole test
-python3 -X tracemalloc -u -m unittest -v -f tests.test.TestBatch5 # run only TestBatch5
+python3 -X tracemalloc -u -m unittest -v -f tests.test.TestBatch05 # run only TestBatch05
 """
 
 
@@ -73,22 +73,30 @@ def have_pikepdf8():
 class XvfbManager:
     """Base class for running offscreen tests"""
 
-    def __init__(self, display=":99"):
-        self.display = display
-        env = os.environ.copy()
-        env["DISPLAY"] = display
+    def __init__(self):
         self.xvfb_proc = None
         self.dbus_proc = None
-        self.xvfb_proc = subprocess.Popen(["Xvfb", self.display, "-screen", "0", "1280x1024x24"],
-                                          stderr=subprocess.DEVNULL)
-        time.sleep(0.5)
+        # Let Xvfb choose a free display, so that several test runs can run at the same time
+        # (with a fixed display the second Xvfb fails and both runs use the same X server)
+        read_fd, write_fd = os.pipe()
+        self.xvfb_proc = subprocess.Popen(["Xvfb", "-displayfd", str(write_fd), "-screen", "0",
+                                           "1280x1024x24"],
+                                          stderr=subprocess.DEVNULL, pass_fds=(write_fd,))
+        os.close(write_fd)
+        with os.fdopen(read_fd) as f:
+            number = f.readline().strip()
+        if not number:
+            raise RuntimeError("Xvfb failed to start")
+        self.display = ":" + number
+        env = os.environ.copy()
+        env["DISPLAY"] = self.display
         cmd = ["dbus-daemon", "--print-address=1", "--session"]
         self.dbus_proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, text=True, env=env
         )
         self.dbus_addr = self.dbus_proc.stdout.readline().strip()
         self.dbus_proc.stdout.close()
-        os.environ["DISPLAY"] = display
+        os.environ["DISPLAY"] = self.display
         os.environ["DBUS_SESSION_BUS_ADDRESS"] = self.dbus_addr
 
     def kill(self):
@@ -182,7 +190,7 @@ class PdfArrangerTest(unittest.TestCase):
         popupmenu = mainmenu.child(cls="GtkPopoverMenu")
         if not isinstance(action, str):
             for submenu in action[:-1]:
-                # GTK 4 sliding submenus are opened by a click
+                # Nested submenus open on hover, a click opens them too
                 popupmenu.menu(submenu).click()
             action = action[-1]
         popupmenu.menuItem(action).click()
@@ -299,7 +307,7 @@ class PdfArrangerTest(unittest.TestCase):
         popupmenu = self._iconview().child(cls="GtkPopoverMenu")
         if not isinstance(action, str):
             for submenu in action[:-1]:
-                # GTK 4 sliding submenus are opened by a click
+                # Nested submenus open on hover, a click opens them too
                 popupmenu.menu(submenu).click()
             action = action[-1]
         button = popupmenu.menuItem(action)
@@ -953,8 +961,12 @@ class TestBatch09(PdfArrangerTest):
 
     def test_04_quit(self):
         """Quit the second instance"""
-        self._quit()
+        second = self._apps()[-1]
+        iconview = second.child(cls="GtkIconView")
+        iconview.grabFocus()
+        iconview.keyCombo("<ctrl>q")
         self._wait_cond(lambda: len(self._apps()) == 1)
+        self.assertEqual(self._apps()[0].pid, self._process().pid)
 
     def test_05_quit(self):
         """Quit the first instance"""

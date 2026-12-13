@@ -95,7 +95,9 @@ jobs:
   build-win32:
     # The wine-mingw64 image only provides GTK 3 and MSYS2 does not work in Wine, so the
     # packages of Win32.md are installed with MSYS2 on Windows
-    # TODO: update container image
+    # TODO: build the Windows releases in a reproducible environment again. windows-latest
+    # and "update: true" use whatever MSYS2 packages are current at build time. This needs a
+    # container image with the UCRT64 GTK 4 packages (see the Wine section of Win32.md).
     runs-on: windows-latest
     defaults:
       run:

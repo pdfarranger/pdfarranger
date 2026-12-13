@@ -16,6 +16,7 @@
 
 from gi.repository import Gtk
 from gi.repository import Gdk
+from gi.repository import GLib
 from gi.repository import Graphene
 from math import pi
 
@@ -48,10 +49,54 @@ class IconView(Gtk.IconView):
     def __init__(self, model, size_allocate_callback):
         super().__init__(model=model)
         self.size_allocate_callback = size_allocate_callback
+        self.pending_scroll = None
 
     def do_size_allocate(self, width, height, baseline):
         Gtk.IconView.do_size_allocate(self, width, height, baseline)
         self.size_allocate_callback(self, width, height)
+        if self.pending_scroll is not None:
+            # The layout is done in size_allocate. Scroll when the size allocation is
+            # finished, changing the adjustments now would trigger a new allocation.
+            GLib.idle_add(self._scroll_pending, priority=GLib.PRIORITY_HIGH_IDLE)
+
+    def scroll_to_path_after_layout(self, path, use_align=False, row_align=0, col_align=0):
+        """Like scroll_to_path() but wait for the next layout of the iconview.
+
+        With GTK 3 scroll_to_path() waited for a pending layout. GTK 4 scrolls at once with
+        the cell positions of the last layout, which are wrong when the cell size has just
+        been changed (zoom, rotation), so the target page could be far away from the view.
+        """
+        ref = Gtk.TreeRowReference.new(self.get_model(), path)
+        self.pending_scroll = (ref, use_align, row_align, col_align)
+        self.queue_resize()
+
+    def scroll_to_path(self, path, use_align=False, row_align=0, col_align=0):
+        """Like Gtk.IconView.scroll_to_path() but with a working use_align.
+
+        With use_align the GTK 4 Gtk.IconView adds the current scroll position to the new
+        one (in GTK 3 it was compensated by the position of the bin window), so the more the
+        view was scrolled, the further it missed the target page.
+        """
+        found, rect = Gtk.IconView.get_cell_rect(self, path, None)  # content coordinates
+        if not use_align or not found:
+            # Without a layout GTK stores the path and scrolls after the next layout
+            Gtk.IconView.scroll_to_path(self, path, use_align, row_align, col_align)
+            return
+        for adj, pos, size, view_size, align in (
+                (self.get_vadjustment(), rect.y, rect.height, self.get_height(), row_align),
+                (self.get_hadjustment(), rect.x, rect.width, self.get_width(), col_align)):
+            value = pos - align * (view_size - size)
+            adj.set_value(min(max(value, adj.get_lower()), adj.get_upper() - adj.get_page_size()))
+
+    def _scroll_pending(self):
+        if self.pending_scroll is None:
+            return False
+        ref, use_align, row_align, col_align = self.pending_scroll
+        self.pending_scroll = None
+        path = ref.get_path() if ref.valid() else None
+        if path is not None:
+            self.scroll_to_path(path, use_align, row_align, col_align)
+        return False
 
     def get_cell_rect(self, path, cell=None):
         """Like Gtk.IconView.get_cell_rect() but in widget coordinates as in GTK 3"""

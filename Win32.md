@@ -2,7 +2,8 @@
 
 ## Prerequisites
 
-Install [MSYS2](http://www.msys2.org). Once installed start `MSYS2 MSYS` shell.
+Install [MSYS2](http://www.msys2.org). Once installed start the `MSYS2 UCRT64` shell (not the
+`MSYS2 MSYS` or `MSYS2 MINGW64` shell), so that the UCRT64 tools are in the `PATH`.
 Update all packages: 
 
 ```
@@ -55,6 +56,13 @@ cd pdfarranger
 ```
 
 ## Wine
+
+> **Note:** this section and the Docker / Podman section below are outdated. They describe the
+> GTK 3 build with the MINGW64 environment and the `wine-mingw64` image, which only provides
+> GTK 3. PDF Arranger now needs GTK 4 and libadwaita from the UCRT64 environment, so these
+> instructions do not work anymore until the container image is updated. Use the native
+> Windows build described above (as done by the `build-win32` job of
+> `.github/workflows/install.yml`).
 
 MSYS2 no longer work in Wine (see <https://github.com/msys2/MSYS2-packages/issues/682>). To
 create a pdfarranger installer in Wine you must first install the required mingw-w64 packages

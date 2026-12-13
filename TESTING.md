@@ -20,8 +20,8 @@ Some more info is found in beginning of test.py
 touch tests/__init__.py
 # Run whole GUI test
 python3 -X tracemalloc -u -m unittest -v -f tests.test
-# Run only TestBatch5
-python3 -X tracemalloc -u -m unittest -v -f tests.test.TestBatch5
+# Run only TestBatch05 (batches can be run alone, the test names are zero-padded)
+python3 -X tracemalloc -u -m unittest -v -f tests.test.TestBatch05
 # Run test_core
 python3 -X tracemalloc -u -m unittest -v -f tests.test_core
 # Run test_exporter

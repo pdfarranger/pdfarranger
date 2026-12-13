@@ -150,6 +150,10 @@ def _children(widget):
 
 def _toplevels():
     Gtk = _gtk()
+    if Gtk.get_major_version() != 4:
+        # Another Python program which inherited the environment of the tests, e.g. an
+        # installed GTK 3 version of PDF Arranger. It is not an application under test.
+        return []
     model = Gtk.Window.get_toplevels()
     windows = [model.get_item(i) for i in range(model.get_n_items())]
     return [w for w in windows if w.get_visible()]

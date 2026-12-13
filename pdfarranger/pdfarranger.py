@@ -39,7 +39,9 @@ import pikepdf
 import hashlib
 from urllib.request import url2pathname
 from functools import lru_cache
-from math import log
+from math import log, pi
+
+import cairo
 
 
 sharedir = os.path.join(sys.prefix, 'share')
@@ -273,6 +275,7 @@ class PdfArranger(Gtk.Application):
         self.model = None
         self.undomanager = None
         self.iconview = None
+        self.iconview_accessible_description = None
         self.cellthmb = None
         self.status_bar = None
         self.popup = None
@@ -304,6 +307,8 @@ class PdfArranger(Gtk.Application):
         self.drag_path = None
         self.drag_pos = Gtk.IconViewDropPosition.DROP_RIGHT
         self.window_width_old = 0
+        self.alt_scroll_delta = 0
+        self.drag_icon_path = None
         self.set_iv_visible_id = None
         self.vadj_percent = None
         self.disable_quit = False
@@ -405,13 +410,17 @@ class PdfArranger(Gtk.Application):
         b.set_translation_domain(DOMAIN)
         b.add_from_file(self.__resource_path("menu.ui"))
         self.config.set_actions(b)
-        self.popup = Gtk.PopoverMenu.new_from_model(b.get_object("popup_menu"))
+        # Nested submenus open on hover like with GTK 3. The default sliding submenus open
+        # on click and their slide animation is slow when there are many pages.
+        self.popup = Gtk.PopoverMenu.new_from_model_full(b.get_object("popup_menu"),
+                                                         Gtk.PopoverMenuFlags.NESTED)
         self.popup.set_parent(self.iconview)
         self.popup.set_has_arrow(False)
         self.popup.set_halign(Gtk.Align.START)
         self.popup.connect('closed', self.popover_closed)
         main_menu = self.uiXML.get_object("main_menu_button")
-        main_menu.set_menu_model(b.get_object("main_menu"))
+        main_menu.set_popover(Gtk.PopoverMenu.new_from_model_full(b.get_object("main_menu"),
+                                                                  Gtk.PopoverMenuFlags.NESTED))
         main_menu.get_popover().connect('closed', self.popover_closed)
         self.window.connect('notify::focus-widget', self.focus_widget_changed)
 
@@ -800,6 +809,9 @@ class PdfArranger(Gtk.Application):
         self.window.connect('notify::is-active', self.window_focus_in_out_event)
         self.clipboard.connect('changed', self.window_focus_in_out_event)
         self.window.connect('notify::default-width', self.window_configure_event)
+        # The default size of a GTK 4 window does not change when it is maximized, made
+        # fullscreen or tiled, so watch the state of its surface too
+        self.window.connect('realize', self.window_realize_event)
         key_controller = Gtk.EventControllerKey()
         key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         key_controller.connect('key-pressed', self.window_key_press_event)
@@ -902,6 +914,11 @@ class PdfArranger(Gtk.Application):
         }
         iconview.cell:selected {
             background-color: @theme_selected_bg_color;
+        }
+        iconview.cell:drop(active) {
+            /* The drop highlight of the theme would be drawn around every cell */
+            box-shadow: none;
+            outline-style: none;
         }
         iconview.cell {
             outline-color: alpha(currentColor, 0.8);
@@ -1084,9 +1101,18 @@ class PdfArranger(Gtk.Application):
         """Render when vertical scrollbar value has changed."""
         self.silent_render()
 
+    def window_realize_event(self, window):
+        window.get_surface().connect('notify::state', self.window_configure_event)
+
     def window_configure_event(self, _window, _param=None):
         """Handle window size changes."""
-        width = self.window.get_default_size()[0]
+        surface = self.window.get_surface()
+        state = 0
+        if isinstance(surface, Gdk.Toplevel):
+            mask = (Gdk.ToplevelState.MAXIMIZED | Gdk.ToplevelState.FULLSCREEN |
+                    Gdk.ToplevelState.TILED)
+            state = int(surface.get_state() & mask)
+        width = (self.window.get_default_size()[0], state)
         if self.window_width_old not in [0, width] and len(self.model) > 0:
             if self.set_iv_visible_id:
                 GObject.source_remove(self.set_iv_visible_id)
@@ -1510,21 +1536,30 @@ class PdfArranger(Gtk.Application):
                 args.insert(1, '-mpdfarranger')
             subprocess.Popen(args)
         else:
-            display = Gdk.Display.get_default()
-            launch_context = display.get_app_launch_context()
-            desktop_file = "%s.desktop"%(self.get_application_id())
-            try:
-                app_info = Gio.DesktopAppInfo.new(desktop_file)
-                launch_files = []
-                for filename in filenames:
-                    launch_file = Gio.File.new_for_path(filename)
-                    launch_files.append(launch_file)
+            app_info = self.desktop_app_info()
+            if app_info is not None:
+                launch_context = Gdk.Display.get_default().get_app_launch_context()
+                launch_files = [Gio.File.new_for_path(filename) for filename in filenames]
                 app_info.launch(launch_files, launch_context)
-            except TypeError:
+            else:
                 args = [str(sys.executable), '-mpdfarranger']
                 for filename in filenames:
                     args.append(filename)
                 subprocess.Popen(args)
+
+    def desktop_app_info(self):
+        """Return the installed desktop entry of PDF Arranger if it starts this program.
+        When PDF Arranger runs from a source tree or a virtual environment the desktop entry
+        may start another (installed) version, so a new instance must not be started with it.
+        """
+        try:
+            app_info = Gio.DesktopAppInfo.new("%s.desktop" % self.get_application_id())
+        except TypeError:  # no desktop entry
+            return None
+        executable = shutil.which(app_info.get_executable())
+        if executable is None or os.path.realpath(executable) != os.path.realpath(sys.argv[0]):
+            return None
+        return app_info
 
     def on_action_open(self, _action, _param, _unknown):
         """Open new file(s)."""
@@ -2275,13 +2310,62 @@ class PdfArranger(Gtk.Application):
         selection = self.iconview.get_selected_items()
         selection.sort(key=lambda x: x.get_indices()[0])
         self.drag_indices = [str(path[0]) for path in selection]
+        self.drag_icon_path = path
         data = self.copy_pages(add_hash=False)
         return Gdk.ContentProvider.new_for_bytes(self.MODEL_ROW_EXTERN,
                                                  GLib.Bytes.new(data.encode()))
 
-    def iv_drag_begin(self, _drag_source, _drag):
+    def iv_drag_begin(self, drag_source, _drag):
         """A drag and drop operation started."""
         self.pressed_button = None
+        icon = self.create_drag_icon(self.drag_icon_path, len(self.drag_indices or []))
+        if icon is not None:
+            # Below right of the pointer so that the drag cursor is not hidden
+            drag_source.set_icon(icon, -16, -16)
+
+    def create_drag_icon(self, path, count, size=48):
+        """A small thumbnail of the dragged page, with a second sheet behind it when several
+        pages are dragged. The GTK 3 version used the gtk-dnd and gtk-dnd-multiple icons, GTK 4
+        has no such icons and shows a generic file icon from the icon theme (if any)."""
+        page = self.model[path][0] if path is not None else None
+        if page is None or page.thumbnail is None:
+            return None
+        tw, th = page.thumbnail.get_width(), page.thumbnail.get_height()
+        scale = size / max(tw, th)
+        w, h = (th, tw) if page.angle in (90, 270) else (tw, th)
+        w, h = max(1, round(w * scale)), max(1, round(h * scale))
+        offset = 5 if count > 1 else 0
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w + offset + 2, h + offset + 2)
+        cr = cairo.Context(surface)
+        cr.set_line_width(1)
+        if offset:
+            # The sheet behind
+            cr.rectangle(offset + .5, .5, w + 1, h + 1)
+            cr.set_source_rgb(1, 1, 1)
+            cr.fill_preserve()
+            cr.set_source_rgb(.3, .3, .3)
+            cr.stroke()
+        cr.rectangle(.5, offset + .5, w + 1, h + 1)
+        cr.set_source_rgb(1, 1, 1)
+        cr.fill()
+        cr.save()
+        cr.translate(1 + w / 2, offset + 1 + h / 2)
+        cr.rotate(page.angle * pi / 180)
+        cr.scale(scale, scale)
+        cr.set_source_surface(page.thumbnail, -tw / 2, -th / 2)
+        cr.paint()
+        cr.restore()
+        cr.rectangle(.5, offset + .5, w + 1, h + 1)
+        cr.set_source_rgb(0, 0, 0)
+        cr.stroke()
+        surface.flush()
+        if sys.byteorder == 'little':
+            memory_format = Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED
+        else:
+            memory_format = Gdk.MemoryFormat.A8R8G8B8_PREMULTIPLIED
+        return Gdk.MemoryTexture.new(surface.get_width(), surface.get_height(), memory_format,
+                                     GLib.Bytes.new(bytes(surface.get_data())),
+                                     surface.get_stride())
 
     def iv_drag_end(self, _drag_source, _drag, delete_data):
         """A drag and drop operation ended."""
@@ -2766,7 +2850,15 @@ class PdfArranger(Gtk.Application):
             # Zoom
             self.zoom_set(self.zoom_level - dy)
         elif event.state & Gdk.ModifierType.ALT_MASK:
-            self.scroll_iconview_one_row(up=dy<0)
+            # High resolution wheels (and Wayland) send several events with a fraction of a
+            # wheel step, so scroll one row per complete step and not per event
+            if (self.alt_scroll_delta < 0) != (dy < 0):
+                self.alt_scroll_delta = 0
+            self.alt_scroll_delta += dy
+            while abs(self.alt_scroll_delta) >= 1:
+                up = self.alt_scroll_delta < 0
+                self.alt_scroll_delta += 1 if up else -1
+                self.scroll_iconview_one_row(up=up)
         else:
             # Scroll. Also drag-select if mouse button is pressed
             sw_vadj = self.sw.get_vadjustment()
@@ -2864,7 +2956,7 @@ class PdfArranger(Gtk.Application):
             page.zoom = self.zoom_scale
         self.model[0][0] = self.model[0][0]
         self.update_iconview_geometry()
-        self.iconview.scroll_to_path(path, True, 0.5, 0.5)
+        self.iconview.scroll_to_path_after_layout(path, True, 0.5, 0.5)
 
     def on_action_zoom_in(self, _action, _param, _unknown):
         self.zoom_set(self.zoom_level + 5)
@@ -2909,7 +3001,7 @@ class PdfArranger(Gtk.Application):
         selection = self.iconview.get_selected_items()
         if len(selection) > 0:
             path = selection[len(selection) // 2]
-            self.iconview.scroll_to_path(path, center, 0.5, 0.5)
+            self.iconview.scroll_to_path_after_layout(path, center, 0.5, 0.5)
 
     def rotate_page_action(self, _action, angle, _unknown):
         """Rotates the selected page in the IconView"""
@@ -3413,9 +3505,32 @@ class PdfArranger(Gtk.Application):
             w, h = [x * 25.4 / 72 for x in pagesize]
             msg += f' | {_("Page Size:")} {w:.1f} {_("mm")} \u00D7 {h:.1f} {_("mm")}'
         self.status_bar.push(ctxt_id, msg)
+        self.update_iconview_accessible_description(selection)
 
         for a in ["save", "save-as", "select", "export-all", "zoom-fit", "print", "find"]:
             self.window.lookup_action(a).set_enabled(num_pages > 0)
+
+    def update_iconview_accessible_description(self, selection):
+        """Describe the current page to assistive technologies.
+
+        With GTK 3 each iconview item had its own accessible object and got the page
+        description. The GTK 4 Gtk.IconView has no accessible objects for its items, so
+        the page under the cursor (or else the first selected page) is described in the
+        accessible description of the iconview itself.
+        """
+        path = self.iconview.get_cursor()[1]
+        if path not in selection:
+            path = min(selection, key=lambda p: p.get_indices()[0]) if selection else None
+        description = ""
+        if path is not None and path.get_indices()[0] < len(self.model):
+            page_nr = path.get_indices()[0] + 1
+            page_description = self.model[path][0].description.replace("\n", ", ")
+            description = _("Page {} of {}: {}").format(page_nr, len(self.model),
+                                                        page_description)
+        if description != self.iconview_accessible_description:
+            self.iconview_accessible_description = description
+            self.iconview.update_property([Gtk.AccessibleProperty.DESCRIPTION],
+                                          [description])
 
     def error_message_dialog(self, msg):
         error_msg_dlg = Gtk.MessageDialog(modal=True,

@@ -268,7 +268,7 @@ class _CropHideWidget(Gtk.Frame):
     def __init__(self, val, margin=12):
         super().__init__()
         self.add_css_class('flat')
-        grid = Gtk.Grid(halign=Gtk.Align.CENTER)
+        grid = Gtk.Grid(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         grid.set_column_spacing(margin)
         grid.set_row_spacing(margin)
         grid.set_properties(**margins(margin))
@@ -345,7 +345,7 @@ class BaseDialog(Gtk.Dialog):
         super().__init__(
             title=title,
             transient_for=parent,
-            modal=True,
+            modal=False,
         )
         self.add_buttons(*buttons)
         self.set_default_response(Gtk.ResponseType.OK)
@@ -773,6 +773,9 @@ class DrawingAreaWidget(Gtk.Box):
         self.set_adjustment_values()
         self.set_zoom(width, height)
         self.init_surface()
+        # Draw the current thumbnail scaled to the new size, else the new surface stays
+        # blank while zooming (silent_render() waits until the zoom stops)
+        self.draw_page()
         self.silent_render()
 
     def set_adjustment_values(self):
@@ -1042,7 +1045,7 @@ class CropHideDialog():
         d = BaseDialog(title, window, prepend_butt)
         d.connect('response', self.on_response, selection, init_values, is_unsaved, update_val_func)
         box_pack_start(d.get_content_area(), dawidget, True, True, 0)
-        d.set_size_request(350, 500)
+        d.set_size_request(350, 560)
         d.present()
 
     def draw_on_page(self, cr, dx, dy, dw, dh, _damodel):

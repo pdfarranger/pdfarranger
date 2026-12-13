@@ -108,6 +108,7 @@ required_gi_namespaces = [
     "Graphene-1.0",
     "cairo-1.0",
     "Pango-1.0",
+    "PangoCairo-1.0",
     "GObject-2.0",
     "GLib-2.0",
     "Gio-2.0",
