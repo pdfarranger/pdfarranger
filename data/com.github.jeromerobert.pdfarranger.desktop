@@ -55,6 +55,7 @@ Actions=new-window;
 [Desktop Action new-window]
 Name=New Window
 Name[ca]=Finestra nova
+Name[cs]=Nové okno
 Name[de]=Neues Fenster
 Name[es]=Ventana nueva
 Name[fr]=Nouvelle fenêtre
