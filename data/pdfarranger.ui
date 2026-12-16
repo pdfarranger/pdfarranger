@@ -22,6 +22,7 @@ along with PDF Arranger.  If not, see <http://www.gnu.org/licenses/>.
     <property name="show_menubar">False</property>
     <child type="titlebar">
       <object class="GtkHeaderBar" id="header_bar">
+        <property name="visible">True</property>
         <property name="title_widget">
           <object class="GtkBox">
             <property name="orientation">vertical</property>
@@ -173,6 +174,7 @@ along with PDF Arranger.  If not, see <http://www.gnu.org/licenses/>.
         </child>
         <child>
           <object class="GtkScrolledWindow" id="scrolledwindow">
+            <property name="visible">True</property>
             <property name="vexpand">True</property>
           </object>
         </child>
