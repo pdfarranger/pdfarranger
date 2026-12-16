@@ -107,7 +107,7 @@ from gi.repository import Gtk
 try:
     gi.require_version('Adw', '1')
     from gi.repository import Adw
-except (ValueError, ImportError):
+except ValueError:
     Adw = None
 
 if Gtk.check_version(4, 6, 0):
@@ -402,7 +402,7 @@ class PdfArranger(Gtk.Application):
         b.add_from_file(self.__resource_path(DOMAIN + ".ui"))
         self.uiXML = b
         self.window = self.uiXML.get_object("main_window")
-        Gtk.Window.set_default_icon_name(ICON_ID)
+        self.window.set_default_icon_name(ICON_ID)
         return b
 
     def __create_menus(self):
@@ -890,9 +890,9 @@ class PdfArranger(Gtk.Application):
         self.status_bar2 = self.uiXML.get_object('statusbar2')
 
         # Vertical scrollbar
-        vadjustment = self.sw.get_vadjustment()
-        vadjustment.connect('value_changed', self.vscrollbar_value_changed)
-        vadjustment.props.step_increment = 75
+        vscrollbar = self.sw.get_vscrollbar()
+        vscrollbar.props.adjustment.connect('value_changed', self.vscrollbar_value_changed)
+        vscrollbar.props.adjustment.step_increment = 75
 
         searchbar = self.uiXML.get_object('searchbar')
         args = (self.window, self.iconview, self.pdfqueue,
@@ -2321,7 +2321,7 @@ class PdfArranger(Gtk.Application):
         icon = self.create_drag_icon(self.drag_icon_path, len(self.drag_indices or []))
         if icon is not None:
             # Below right of the pointer so that the drag cursor is not hidden
-            drag_source.set_icon(icon, -16, -16)
+            drag_source.set_icon(icon, icon.get_intrinsic_width() // 2, icon.get_intrinsic_height() // 2)
 
     def create_drag_icon(self, path, count, size=48):
         """A small thumbnail of the dragged page, with a second sheet behind it when several

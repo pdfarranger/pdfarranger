@@ -680,10 +680,6 @@ class DrawingAreaWidget(Gtk.Box):
         self.padding = 25  # Around thumbnail
         self.click_pos = 0, 0
         self.click_val = [0] * 4
-        self.x_po_rel_thmb = 0
-        self.y_po_rel_thmb = 0
-        self.x_po_rel_sw = 0
-        self.y_po_rel_sw = 0
         self.cursor_name = 'default'
         self.rendering_thread = None
         self.render_id = None
@@ -745,32 +741,74 @@ class DrawingAreaWidget(Gtk.Box):
         self.x_po_rel_thmb = thmb_x / (ha.get_upper() - self.padding * 2)
         self.x_po_rel_sw = event.x / ha.get_page_size()
 
-        va = sw.get_vadjustment()
-        thmb_y = event.y - self.padding + va.get_value()
-        self.y_po_rel_thmb = thmb_y / (va.get_upper() - self.padding * 2)
-        self.y_po_rel_sw = event.y / va.get_page_size()
-
     def sw_scroll_event(self, controller, _dx, dy):
-        sw = self.sw
         event = ControllerEvent(controller, *self.sw_pointer)
         if not event.state & Gdk.ModifierType.CONTROL_MASK:
+            return Gdk.EVENT_PROPAGATE
+        if dy == 0:
             return Gdk.EVENT_PROPAGATE
         w = max(p.width_in_pixel() for [p] in self.damodel)
         h = max(p.height_in_pixel() for [p] in self.damodel)
         maxfactor = (80000000 / (w * h)) ** .5  # Limit zoom at about 304Mb
-
-        if dy == 0:
-            return Gdk.EVENT_PROPAGATE
         # A mouse wheel step is dy = +/-1 so the factor is 0.7 or 1.3
-        factor = round(min(1 - dy * 0.3, maxfactor), 2)
-        self.store_pointer_location(sw, event)
-        dpage = self.damodel[0][0]
-        self.da.set_size_request((dpage.width_in_pixel() + self.padding * 2) * factor,
-                                 (dpage.height_in_pixel() + self.padding * 2) * factor)
+        factor = min(1 - dy * 0.3, maxfactor)
+        self.zoom_at_pointer(factor, *self.sw_pointer)
         return Gdk.EVENT_STOP
 
+    def page_rect(self, aw, ah, zoom=None):
+        """Page rectangle (x, y, w, h) in a drawing area of size aw x ah, as drawn by draw_page."""
+        size = self.damodel[0][0].size_in_points()
+        if zoom is None:
+            zoom = self.zoom_for_size(aw, ah)
+        dw, dh = size.int_scaled(zoom)
+        return int(.5 + (aw - dw) / 2), int(.5 + (ah - dh) / 2), dw, dh
+
+    def zoom_for_size(self, aw, ah):
+        size = self.damodel[0][0].size_in_points()
+        return min((aw - self.padding * 2) / size.width, (ah - self.padding * 2) / size.height)
+
+    def zoom_at_pointer(self, factor, px, py):
+        """Zoom by factor and keep the page point below the pointer (px, py) in place.
+
+        The new scroll range and position are set before the drawing area is reallocated.
+        Setting them afterwards (in the resize handler) is too late: the viewport has
+        already placed the drawing area with the old position, so the page jumps, and
+        the old value is clamped to the new range, so zooming out drifts.
+        """
+        ha = self.sw.get_hadjustment()
+        va = self.sw.get_vadjustment()
+        aw = self.da.get_width()
+        ah = self.da.get_height()
+        if aw < 2 or ah < 2:
+            return
+        dx, dy, dw, dh = self.page_rect(aw, ah, self.damodel[0][0].zoom)
+        view_w = ha.get_page_size()
+        view_h = va.get_page_size()
+        if dw <= 0 or round(dw * factor) <= self.page_rect(view_w, view_h)[2]:
+            # Not larger than the page fitted to the view: fit the page again, also when
+            # the view gets smaller later (e.g. "Show values")
+            self.da.set_size_request(-1, -1)
+            return
+        # Pointer position relative to the page (0..1 inside the page)
+        rel_x = (px + ha.get_value() - dx) / dw
+        rel_y = (py + va.get_value() - dy) / dh
+
+        # Requested drawing area size. The viewport makes it at least as big as itself.
+        req_w = round(dw * factor) + self.padding * 2
+        req_h = round(dh * factor) + self.padding * 2
+        new_aw = max(req_w, view_w)
+        new_ah = max(req_h, view_h)
+        ndx, ndy, ndw, ndh = self.page_rect(new_aw, new_ah)
+
+        for adj, upper, view, value in (
+            (ha, new_aw, view_w, ndx + rel_x * ndw - px),
+            (va, new_ah, view_h, ndy + rel_y * ndh - py),
+        ):
+            value = min(max(round(value), 0), upper - view)
+            adj.configure(value, 0, upper, view * 0.1, view * 0.9, view)
+        self.da.set_size_request(req_w, req_h)
+
     def size_allocate(self, _da, width, height):
-        self.set_adjustment_values()
         self.set_zoom(width, height)
         self.init_surface()
         # Draw the current thumbnail scaled to the new size, else the new surface stays
@@ -778,26 +816,10 @@ class DrawingAreaWidget(Gtk.Box):
         self.draw_page()
         self.silent_render()
 
-    def set_adjustment_values(self):
-        """Update adjustment values so it does zoom in at cursor."""
-        ha = self.sw.get_hadjustment()
-        thmb_x = (ha.get_upper() - self.padding * 2) * self.x_po_rel_thmb
-        sw_x = ha.get_page_size() * self.x_po_rel_sw
-        ha.set_value(self.padding + thmb_x - sw_x)
-
-        va = self.sw.get_vadjustment()
-        thmb_y = (va.get_upper() - self.padding * 2) * self.y_po_rel_thmb
-        sw_y = va.get_page_size() * self.y_po_rel_sw
-        va.set_value(self.padding + thmb_y - sw_y)
-
     def set_zoom(self, width, height):
-        dpage = self.damodel[0][0]
-        thmb_max_w = width - self.padding * 2
-        thmb_max_h = height - self.padding * 2
-        zoom_x = thmb_max_w / dpage.width_in_points()
-        zoom_y = thmb_max_h / dpage.height_in_points()
+        zoom = self.zoom_for_size(width, height)
         for [page] in self.damodel:
-            page.zoom = min(zoom_x, zoom_y)
+            page.zoom = zoom
 
     def silent_render(self):
         if self.render_id:
