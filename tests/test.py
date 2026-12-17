@@ -1115,7 +1115,16 @@ class TestBatch12(PdfArrangerTest):
         self._wait_cond(lambda: filechooser.dead)
         self.assertEqual(len(self._icons()), 6)
 
-    def test_03_quit(self):
+    def test_03_print_settings_remembered(self):
+        """The printer used by the previous print job is selected in the next print dialog"""
+        self._mainmenu(["Print…"])
+        print_dialog = self._app().child(roleName="dialog")
+        print_dialog.grabFocus()
+        self.assertTrue(print_dialog.child(name="Print to File").selected)
+        print_dialog.button("Cancel").click()
+        self._wait_cond(lambda: print_dialog.dead)
+
+    def test_04_quit(self):
         self._quit_without_saving()
 
 
