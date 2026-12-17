@@ -559,7 +559,7 @@ msgstr "Données collées non valides. Annulation du collage."
 
 #: pdfarranger/config.py:368
 msgid "Pixels/inch:"
-msgstr ""
+msgstr "Pixels par pouce :"
 
 #: pdfarranger/pageutils.py:165
 msgid "Portrait"
@@ -826,7 +826,7 @@ msgstr "Format de fichier inconnu"
 msgid ""
 "Use a comma to separate page numbers, a dash to select a range of pages. \n"
 "e.g. : \"1,3,5-7,9\""
-msgstr ""
+msgstr "Séparez les numéros de page par une virgule et indiquez une plage de pages avec un tiret. \nPar exemple : « 1,3,5-7,9 »"
 
 #: pdfarranger/pdfarranger.py:3254
 msgid "User Manual"
