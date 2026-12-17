@@ -308,6 +308,8 @@ class PdfArranger(Gtk.Application):
         self.post_action = None
         self.save_file = None
         self.export_file = None
+        self.print_settings = None
+        self.print_page_setup = None
         self.drag_path = None
         self.drag_pos = Gtk.IconViewDropPosition.DROP_RIGHT
         self.window_width_old = 0

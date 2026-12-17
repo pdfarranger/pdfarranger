@@ -595,6 +595,9 @@ class PrintOperation(Gtk.PrintOperation):
         self.connect("draw-page", self.draw_page, None)
         self.connect("preview", self.preview, None)
         self.message = self.MESSAGE
+        if self.app.print_settings is not None:
+            self.set_print_settings(self.app.print_settings)
+            self.set_default_page_setup(self.app.print_page_setup)
         self.scale_mode = self.app.config.scale_mode()
         self.auto_rotate = self.app.config.auto_rotate()
         self.set_use_full_page(self.scale_mode != 'PRINTABLE')
@@ -635,6 +638,10 @@ class PrintOperation(Gtk.PrintOperation):
     def end_print(self, operation, print_ctx, print_data):
         self.app.set_export_state(False)
         self.message = self.MESSAGE
+        # The selection may not exist anymore at the next print
+        self.app.print_settings = self.get_print_settings().copy()
+        self.app.print_settings.set_print_pages(Gtk.PrintPages.ALL)
+        self.app.print_page_setup = self.get_default_page_setup()
         self.app.config.set_scale_mode(self.scale_mode)
         self.app.config.set_auto_rotate(self.auto_rotate)
 
