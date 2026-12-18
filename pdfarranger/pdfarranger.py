@@ -95,8 +95,12 @@ if os.name == 'nt':
     from winreg import HKEY_CURRENT_USER, QueryValueEx, OpenKey
     # Add support for dnd to other instance and insert file at drop location in Windows
     os.environ['GDK_WIN32_USE_EXPERIMENTAL_OLE2_DND'] = 'true'
-    # Use client side decorations. Will also enable window moving with Win + left/right
-    os.environ['GTK_CSD'] = '1'
+    # Use the native Windows title bar and frame. GTK 4 emulates moving client side
+    # decorated windows itself, so Aero Snap (dragging to a screen edge) does not work and
+    # dragging a maximized window places it at a wrong position relative to the cursor.
+    # GTK 4 defaults to client side decorations on Windows, so it must be disabled here.
+    # See PdfArranger.__use_native_titlebar().
+    os.environ['GTK_CSD'] = '0'
 
 import gi
 
@@ -244,6 +248,21 @@ def is_ctrl_pressed():
     """Read if control key is pressed on Windows"""
     VK_CONTROL = 0x11
     return bool(ctypes.windll.user32.GetAsyncKeyState(VK_CONTROL) & 0x8000)
+
+
+def _win32_surface_handle(surface):
+    """Return the HWND of a Gdk.Surface on Windows.
+
+    There is no GdkWin32 typelib, so gdk_win32_surface_get_handle() is called with ctypes.
+    """
+    capsule_get_pointer = ctypes.pythonapi.PyCapsule_GetPointer
+    capsule_get_pointer.restype = ctypes.c_void_p
+    capsule_get_pointer.argtypes = [ctypes.py_object, ctypes.c_char_p]
+    surface_ptr = capsule_get_pointer(surface.__gpointer__, None)
+    get_handle = ctypes.CDLL('libgtk-4-1.dll').gdk_win32_surface_get_handle
+    get_handle.restype = ctypes.c_void_p
+    get_handle.argtypes = [ctypes.c_void_p]
+    return get_handle(surface_ptr)
 
 
 class PdfArranger(Gtk.Application):
@@ -403,7 +422,61 @@ class PdfArranger(Gtk.Application):
         self.uiXML = b
         self.window = self.uiXML.get_object("main_window")
         self.window.set_default_icon_name(ICON_ID)
+        self.header_bar = b.get_object("header_bar")
+        if os.name == 'nt':
+            self.__use_native_titlebar(b)
         return b
+
+    def __use_native_titlebar(self, b):
+        """Replace the header bar by a toolbar below the native Windows title bar.
+
+        A Gtk.Window with a titlebar widget always uses client side decorations, so the
+        buttons of the header bar are moved to a plain toolbar at the top of the window.
+        A plain box is used because Gtk.HeaderBar contains a Gtk.WindowHandle which would
+        move the window with the GTK emulation again.
+        """
+        header_bar = self.header_bar
+        start_box = b.get_object("header_start_box")
+        # Gtk.HeaderBar.pack_end() packs from right to left
+        end_widgets = [b.get_object(name) for name in
+                       ("header_rotate_box", "header_zoom_box", "main_menu_button")]
+        for w in [start_box] + end_widgets:
+            header_bar.remove(w)
+        self.window.set_titlebar(None)
+
+        toolbar = Gtk.CenterBox(**margins(0))
+        toolbar.add_css_class("toolbar")
+        toolbar.set_start_widget(start_box)
+        end_box = Gtk.Box(spacing=6)
+        for w in end_widgets:
+            end_box.append(w)
+        toolbar.set_end_widget(end_box)
+        b.get_object("main_box").prepend(toolbar)
+        self.header_bar = toolbar
+
+        self.window.connect("realize", self.__update_native_titlebar_theme)
+        if Adw:
+            Adw.StyleManager.get_default().connect(
+                "notify::dark", self.__update_native_titlebar_theme)
+
+    def __update_native_titlebar_theme(self, *_args):
+        """Use a dark native title bar on Windows when the dark theme is active"""
+        if not Adw or not self.window.get_realized():
+            return
+        try:
+            hwnd = _win32_surface_handle(self.window.get_surface())
+            dark = ctypes.c_int(int(Adw.StyleManager.get_default().get_dark()))
+            # DWMWA_USE_IMMERSIVE_DARK_MODE is 20 since Windows 10 20H1 and 19 before
+            for attribute in (20, 19):
+                r = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    ctypes.c_void_p(hwnd), attribute, ctypes.byref(dark), ctypes.sizeof(dark))
+                if r == 0:
+                    break
+        except (OSError, AttributeError, TypeError):
+            # The dark title bar is only cosmetic. If the GTK DLL, its symbol or
+            # dwmapi.dll can not be loaded (or the surface has no __gpointer__),
+            # keep the default light title bar instead of failing.
+            pass
 
     def __create_menus(self):
         b = Gtk.Builder()
@@ -2987,7 +3060,7 @@ class PdfArranger(Gtk.Application):
 
     def on_action_fullscreen(self, _action, _param, _unknown):
         """Toggle fullscreen mode."""
-        header_bar = self.uiXML.get_object('header_bar')
+        header_bar = self.header_bar
         if header_bar.get_visible():
             self.window.fullscreen()
             header_bar.set_visible(False)
