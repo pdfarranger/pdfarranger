@@ -586,8 +586,12 @@ class PrintOperation(Gtk.PrintOperation):
     def __init__(self, app):
         super().__init__(embed_page_setup=True, support_selection=True)
         self.app = app
-        self.connect("create-custom-widget", self.create_custom_widget)
-        self.connect("custom-widget-apply", self.custom_widget_apply)
+        if os.name != 'nt':
+            # With GTK 4 the native Windows print dialog crashes when a custom widget is
+            # returned (GTK can no longer embed it in a Win32 property sheet page). On
+            # Windows the page handling options are asked in a dialog before, see run().
+            self.connect("create-custom-widget", self.create_custom_widget)
+            self.connect("custom-widget-apply", self.custom_widget_apply)
         self.connect("request-page-setup", self.request_page_setup)
         self.connect("begin-print", self.begin_print, None)
         self.connect("end-print", self.end_print, None)
@@ -668,7 +672,37 @@ class PrintOperation(Gtk.PrintOperation):
         page = self.temp_doc.get_page(page_num)
         page.render_for_printing(cairo_ctx)
 
+    def run_page_handling_dialog(self):
+        """Ask for the page handling options in a separate dialog.
+
+        Used on Windows where the options can not be shown as a custom tab of the native
+        print dialog. Return False if the user cancelled.
+        """
+        dialog = Gtk.Dialog(
+            title=_("Page Handling"),
+            transient_for=self.app.window,
+            modal=True,
+        )
+        dialog.add_buttons(
+            _("_Cancel"),
+            Gtk.ResponseType.CANCEL,
+            _("_OK"),
+            Gtk.ResponseType.OK,
+        )
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        widget = PrintSettingsWidget(self.scale_mode, self.auto_rotate)
+        box = Gtk.Box(**margins(12))
+        box.append(widget)
+        dialog.get_content_area().append(box)
+        response = dialog_run(dialog)
+        if response == Gtk.ResponseType.OK:
+            self.custom_widget_apply(self, widget)
+        dialog.destroy()
+        return response == Gtk.ResponseType.OK
+
     def run(self):
+        if os.name == 'nt' and not self.run_page_handling_dialog():
+            return
         result = super().run(Gtk.PrintOperationAction.PRINT_DIALOG, self.app.window)
         if result == Gtk.PrintOperationResult.ERROR:
             dialog = Gtk.MessageDialog(
