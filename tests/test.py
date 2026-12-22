@@ -1129,6 +1129,9 @@ class TestBatch13(PdfArrangerTest):
         """Export image at default 150 pixels/inch"""
         self._popupmenu(None, ["Select", "Select All"])
         self._mainmenu(["Export", "Export Selection to JPG Images…"])
+        dialog = self._app().child(roleName="dialog", name="Image Export")
+        dialog.button("OK").click()
+        self._wait_cond(lambda: dialog.dead)
         self._save_as_chooser("image-001.jpg")
 
     def test_03_import_png(self):
@@ -1159,6 +1162,9 @@ class TestBatch14(PdfArrangerTest):
         """Export image at default 150 pixels/inch"""
         self._popupmenu(None, ["Select", "Select All"])
         self._mainmenu(["Export", "Export Selection to PNG Images…"])
+        dialog = self._app().child(roleName="dialog", name="Image Export")
+        dialog.button("OK").click()
+        self._wait_cond(lambda: dialog.dead)
         self._save_as_chooser("image-001.png")
 
     def test_03_close(self):
@@ -1205,6 +1211,9 @@ class TestBatch15(PdfArrangerTest):
         self._app().child(roleName="layered pane").grabFocus()
         self._popupmenu(None, ["Select", "Select All"])
         self._mainmenu(["Export", "Export Selection to Rasterized PDF (png)…"])
+        dialog = self._app().child(roleName="dialog", name="Image Export")
+        dialog.button("OK").click()
+        self._wait_cond(lambda: dialog.dead)
         self._save_as_chooser("pdf-image-001.pdf")
 
     def test_03_import_png(self):

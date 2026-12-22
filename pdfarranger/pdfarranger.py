@@ -1372,6 +1372,14 @@ class PdfArranger(Gtk.Application):
     def choose_export_pdf_name(self, exportmode):
         """Handles choosing a name for exporting """
         title = _('Save As…') if exportmode == 'ALL_TO_SINGLE' else _('Export…')
+        image_export_options = None
+        if exportmode in [
+            'SELECTED_TO_PNG', 'SELECTED_TO_JPG', 'SELECTED_TO_PDF_PNG', 'SELECTED_TO_PDF_JPG'
+            ]:
+            image_export_options = self.config.image_export_dialog(self.window)
+            if image_export_options is None:
+                self.post_action = None
+                return
 
         chooser = Gtk.FileChooserNative.new(title=title,
                                         parent=self.window,
@@ -1436,7 +1444,7 @@ class PdfArranger(Gtk.Application):
                         replace = self.confirm_dialog(msg, _("Replace"))
                         if not replace:
                             return
-            self.save(exportmode, files_out)
+            self.save(exportmode, files_out, image_export_options)
         else:
             self.post_action = None
 
@@ -1521,7 +1529,7 @@ class PdfArranger(Gtk.Application):
     def on_action_save_as(self, _action, _param, _unknown):
         self.choose_export_pdf_name('ALL_TO_SINGLE')
 
-    def save(self, exportmode, files_out):
+    def save(self, exportmode, files_out, image_export_options=None):
         """Saves to the specified file."""
         if exportmode in ['ALL_TO_SINGLE', 'ALL_TO_MULTIPLE']:
             pages = [row[0].duplicate(incl_thumbnail=False) for row in self.model]
@@ -1544,7 +1552,9 @@ class PdfArranger(Gtk.Application):
         if exportmode in [
             'SELECTED_TO_PNG', 'SELECTED_TO_JPG', 'SELECTED_TO_PDF_PNG', 'SELECTED_TO_PDF_JPG'
             ]:
-            self.export_process = ImageExporter(*args, self.pdfqueue, exportmode, export_msg, export_password=self.password)
+            self.export_process = ImageExporter(
+                *args, self.pdfqueue, exportmode, export_msg, export_password=self.password,
+                image_export_options=image_export_options)
         else:
             args = *args, self.quit_flag
             kwargs = dict(export_msg=export_msg, output_password=self.password)

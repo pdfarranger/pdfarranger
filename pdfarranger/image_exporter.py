@@ -30,17 +30,24 @@ from .metadata import merge
 
 class ImageExporter:
     """Export to png, jpg or rasterized pdf (with png or jpg images)"""
-    def __init__(self, files, pages, metadata, files_out, config, pdfqueue, exportmode, export_msg, export_password=None):
-        """Initialize a ImageExporter Instance, optionally provide export_password to encrypt exported pdf files."""
+    def __init__(self, files, pages, metadata, files_out, config, pdfqueue, exportmode, export_msg,
+                 export_password=None, image_export_options=None):
+        """Initialize a ImageExporter Instance, optionally provide export_password to encrypt exported pdf files.
+
+        image_export_options can override the values from config for this export. It is a dict which may
+        contain 'ppi', 'optimize' and 'greyscale'.
+        """
+        options = image_export_options or {}
+        ppi = options.get('ppi', config.image_ppi())
         self.files = files
         self.model = Gtk.ListStore(GObject.TYPE_PYOBJECT)
         for page in pages:
-            page.zoom = config.image_ppi() / 72  # pdf is 72 dpi
+            page.zoom = ppi / 72  # pdf is 72 dpi
             page.resample = -1
             self.model.append([page])
-        self.ppi = config.image_ppi()
-        self.optimize = config.optimize()
-        self.greyscale = config.greyscale()
+        self.ppi = ppi
+        self.optimize = options.get('optimize', config.optimize())
+        self.greyscale = options.get('greyscale', config.greyscale())
         self.metadata = metadata
         self.files_out = files_out
         self.pdfqueue = pdfqueue
