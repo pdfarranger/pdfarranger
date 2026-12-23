@@ -2500,32 +2500,27 @@ class PdfArranger(Gtk.Application):
         self.click_path = iconview.get_path_at_pos(event.x, event.y)
 
         # On shift-click, select all items from cursor up to the shift-clicked item.
-        # On shift-ctrl-click, toggle selection for single items.
+        # On shift-ctrl-click, add these items to the selection.
         # IconView's built-in multiple-selection mode performs rubber-band
         # (rectangular) selection, which is not what we want. We override
         # it by handling the shift-click here.
         if event.button == 1 and self.click_path and event.state & Gdk.ModifierType.SHIFT_MASK:
             cursor_path = iconview.get_cursor()[1]
-            if event.state & Gdk.ModifierType.CONTROL_MASK:
-                if iconview.path_is_selected(self.click_path):
-                    iconview.unselect_path(self.click_path)
-                else:
-                    iconview.select_path(self.click_path)
-            else:
-                if not cursor_path:
-                    # No page was clicked yet: start from the first selected page
-                    selection = iconview.get_selected_items()
-                    cursor_path = min(selection) if selection else Gtk.TreePath(0)
-                    # Keep the scroll position, set_cursor scrolls to the cursor
-                    sw_vadj = self.sw.get_vadjustment()
-                    sw_vpos = sw_vadj.get_value()
-                    iconview.set_cursor(cursor_path, None, False)
-                    sw_vadj.set_value(sw_vpos)
+            if not cursor_path:
+                # No page was clicked yet: start from the first selected page
+                selection = iconview.get_selected_items()
+                cursor_path = min(selection) if selection else Gtk.TreePath(0)
+                # Keep the scroll position, set_cursor scrolls to the cursor
+                sw_vadj = self.sw.get_vadjustment()
+                sw_vpos = sw_vadj.get_value()
+                iconview.set_cursor(cursor_path, None, False)
+                sw_vadj.set_value(sw_vpos)
+            if not event.state & Gdk.ModifierType.CONTROL_MASK:
                 iconview.unselect_all()
-                i_cursor = cursor_path[0]
-                i_click = self.click_path[0]
-                for i in range(min(i_cursor, i_click), max(i_cursor, i_click) + 1):
-                    iconview.select_path(Gtk.TreePath.new_from_indices([i]))
+            i_cursor = cursor_path[0]
+            i_click = self.click_path[0]
+            for i in range(min(i_cursor, i_click), max(i_cursor, i_click) + 1):
+                iconview.select_path(Gtk.TreePath.new_from_indices([i]))
             return Gdk.EVENT_STOP
 
         # Forget where cursor was when shift was pressed

@@ -1279,12 +1279,12 @@ class TestBatch16(PdfArrangerTest):
 class TestBatch17(PdfArrangerTest):
     """Test shift+click on a selection made from the menu"""
 
-    def _click(self, page, modifier=None):
+    def _click(self, page, *modifiers):
         from dogtail import rawinput
-        if modifier:
+        for modifier in modifiers:
             rawinput.holdKey(modifier)
         self._icons()[page].click()
-        if modifier:
+        for modifier in modifiers:
             rawinput.releaseKey(modifier)
         time.sleep(0.3)
 
@@ -1353,5 +1353,17 @@ class TestBatch17(PdfArrangerTest):
         self._shift_click(1)
         self._assert_selected("1-2", 2)
 
-    def test_08_quit(self):
+    def test_08_ctrl_shift_click(self):
+        """Ctrl+shift+click adds a range to the selection, ctrl+click toggles one page"""
+        self._click(3)
+        self._click(0, "Control_L")
+        self._assert_selected("1, 4", 2)
+        self._click(2, "Control_L", "Shift_L")
+        self._assert_selected("1-4", 4)
+        self._click(1, "Control_L")
+        self._assert_selected("1, 3-4", 3)
+        self._click(1, "Control_L")
+        self._assert_selected("1-4", 4)
+
+    def test_09_quit(self):
         self._quit_without_saving()
