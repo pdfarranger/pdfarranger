@@ -1274,3 +1274,96 @@ class TestBatch16(PdfArrangerTest):
         from dogtail import rawinput
         rawinput.keyCombo("esc")
         self._quit_without_saving()
+
+
+class TestBatch17(PdfArrangerTest):
+    """Test shift+click on a selection made from the menu"""
+
+    def _click(self, page, *modifiers):
+        from dogtail import rawinput
+        for modifier in modifiers:
+            rawinput.holdKey(modifier)
+        self._icons()[page].click()
+        for modifier in modifiers:
+            rawinput.releaseKey(modifier)
+        time.sleep(0.3)
+
+    def _shift_click(self, page):
+        self._click(page, "Shift_L")
+
+    def _select_all(self):
+        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(roleName="layered pane").keyCombo("<ctrl>a")
+        self._wait_cond(lambda: "count: 4" in self._status_text())
+        self._assert_selected("1-4", 4)
+
+    def test_01_import_pdf(self):
+        self._start(["tests/test.pdf", "tests/test.pdf"])
+        self._wait_cond(lambda: len(self._icons()) == 4)
+
+    def test_02_nothing_selected(self):
+        """No page was clicked or selected, so the range starts at the first page"""
+        self._select_all()
+        self._app().child(roleName="layered pane").keyCombo("<ctrl><shift>a")
+        self._wait_cond(lambda: "count: 0" in self._status_text())
+        self._shift_click(2)
+        self._assert_selected("1-3", 3)
+
+    def test_03_select_all(self):
+        self._select_all()
+        self._shift_click(2)
+        self._assert_selected("1-3", 3)
+        self._shift_click(0)
+        self._assert_selected("1", 1)
+
+    def test_04_select_all_after_click(self):
+        """The range starts at the page that was clicked last"""
+        self._click(1)
+        self._select_all()
+        self._shift_click(2)
+        self._assert_selected("2-3", 2)
+
+    def test_05_invert_selection(self):
+        self._click(1)
+        self._popupmenu(1, ["Select", "Invert Selection"])
+        self._assert_selected("1, 3-4", 3)
+        self._shift_click(2)
+        self._assert_selected("2-3", 2)
+
+    def test_06_replace_clicked_pages(self):
+        """Pages selected with ctrl+click are not part of the new range"""
+        self._click(0)
+        self._click(2, "Control_L")
+        self._shift_click(3)
+        self._assert_selected("3-4", 2)
+
+    def test_07_shift_click_between_pages(self):
+        """The range can still shrink after a shift+click between two pages"""
+        from dogtail import rawinput
+        self._click(0)
+        self._shift_click(3)
+        page1, page2 = self._icons()[:2]
+        x = (page1.position[0] + page1.size[0] + page2.position[0]) // 2
+        y = page1.position[1] + page1.size[1] // 2
+        rawinput.holdKey("Shift_L")
+        rawinput.click(x, y)
+        rawinput.releaseKey("Shift_L")
+        time.sleep(0.3)
+        self._assert_selected("1-4", 4)
+        self._shift_click(1)
+        self._assert_selected("1-2", 2)
+
+    def test_08_ctrl_shift_click(self):
+        """Ctrl+shift+click adds a range to the selection, ctrl+click toggles one page"""
+        self._click(3)
+        self._click(0, "Control_L")
+        self._assert_selected("1, 4", 2)
+        self._click(2, "Control_L", "Shift_L")
+        self._assert_selected("1-4", 4)
+        self._click(1, "Control_L")
+        self._assert_selected("1, 3-4", 3)
+        self._click(1, "Control_L")
+        self._assert_selected("1-4", 4)
+
+    def test_09_quit(self):
+        self._quit_without_saving()
