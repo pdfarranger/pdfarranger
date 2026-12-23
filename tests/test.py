@@ -1274,3 +1274,61 @@ class TestBatch16(PdfArrangerTest):
         from dogtail import rawinput
         rawinput.keyCombo("esc")
         self._quit_without_saving()
+
+
+class TestBatch17(PdfArrangerTest):
+    """Test shift+click on a selection made from the menu"""
+
+    def _click(self, page, modifier=None):
+        from dogtail import rawinput
+        if modifier:
+            rawinput.holdKey(modifier)
+        self._icons()[page].click()
+        if modifier:
+            rawinput.releaseKey(modifier)
+        time.sleep(0.3)
+
+    def _shift_click(self, page):
+        self._click(page, "Shift_L")
+
+    def _select_all(self):
+        self._app().child(roleName="layered pane").grabFocus()
+        self._app().child(roleName="layered pane").keyCombo("<ctrl>a")
+        self._wait_cond(lambda: "count: 4" in self._status_text())
+        self._assert_selected("1-4", 4)
+
+    def test_01_import_pdf(self):
+        self._start(["tests/test.pdf", "tests/test.pdf"])
+        self._wait_cond(lambda: len(self._icons()) == 4)
+
+    def test_02_select_all_no_click(self):
+        """No page was clicked before, so the range starts at the first page"""
+        self._select_all()
+        self._shift_click(2)
+        self._assert_selected("1-3", 3)
+        self._shift_click(0)
+        self._assert_selected("1", 1)
+
+    def test_03_select_all_after_click(self):
+        """The range starts at the page that was clicked last"""
+        self._click(1)
+        self._select_all()
+        self._shift_click(2)
+        self._assert_selected("2-3", 2)
+
+    def test_04_invert_selection(self):
+        self._click(1)
+        self._popupmenu(1, ["Select", "Invert Selection"])
+        self._assert_selected("1, 3-4", 3)
+        self._shift_click(2)
+        self._assert_selected("2-3", 2)
+
+    def test_05_keep_clicked_pages(self):
+        """Pages selected with ctrl+click are kept"""
+        self._click(0)
+        self._click(2, "Control_L")
+        self._shift_click(3)
+        self._assert_selected("1, 3-4", 3)
+
+    def test_06_quit(self):
+        self._quit_without_saving()
