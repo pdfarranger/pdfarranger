@@ -931,6 +931,9 @@ class PdfArranger(Gtk.Application):
         drag_source.connect('prepare', self.iv_drag_prepare)
         drag_source.connect('drag-begin', self.iv_drag_begin)
         drag_source.connect('drag-end', self.iv_drag_end)
+        if os.name == 'nt':
+            drag_source.connect('drag-cancel', self.iv_drag_cancel_nt)
+        self.drag_cancelled = False
         self.iconview.add_controller(drag_source)
         drag_source.group(click_gesture)
         # Accept nothing, only to let the iconview draw the drop location set with
@@ -2440,11 +2443,24 @@ class PdfArranger(Gtk.Application):
                                      GLib.Bytes.new(bytes(surface.get_data())),
                                      surface.get_stride())
 
+    def iv_drag_cancel_nt(self, _drag_source, _drag, _reason):
+        """A drag and drop operation was cancelled (Windows only).
+
+        On Windows GTK animates the drag icon back to where the drag started when a drag
+        is cancelled, but never hides it afterwards. This happens for example when the
+        button is released just after the drag icon appeared. The icon then stays on the
+        screen. Report the cancel as handled, so that GTK hides the icon at once.
+        """
+        self.drag_cancelled = True
+        return True
+
     def iv_drag_end(self, _drag_source, _drag, delete_data):
         """A drag and drop operation ended."""
         self.iv_dnd_leave_end()
-        if delete_data:
+        # A cancel reported as handled by iv_drag_cancel_nt() can have delete_data set
+        if delete_data and not self.drag_cancelled:
             self.iv_dnd_data_delete()
+        self.drag_cancelled = False
         self.drag_indices = None
 
     @staticmethod
@@ -2592,6 +2608,13 @@ class PdfArranger(Gtk.Application):
 
         # Select move or copy dragAction
         if self.drag_action_is_move(drop.get_actions()):
+            action = Gdk.DragAction.MOVE
+        elif drop.get_display().__gtype__.name == 'GdkWaylandDisplay':
+            # On Wayland the compositor picks the action from the modifier keys and from
+            # the action preferred here. get_actions() only holds the action picked last,
+            # so once Ctrl selected copy, preferring copy here would keep it after Ctrl is
+            # released. Always prefer move and let the compositor switch to copy on Ctrl.
+            # The drop handler reads the action the compositor finally picked.
             action = Gdk.DragAction.MOVE
         else:
             action = Gdk.DragAction.COPY

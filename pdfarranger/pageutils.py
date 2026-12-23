@@ -736,13 +736,6 @@ class DrawingAreaWidget(Gtk.Box):
         """Store the pointer location in the scrolled window"""
         self.sw_pointer = x, y
 
-    def store_pointer_location(self, sw, event):
-        """Store pointer location relative to thumbnail and scrolled window."""
-        ha = sw.get_hadjustment()
-        thmb_x = event.x - self.padding + ha.get_value()
-        self.x_po_rel_thmb = thmb_x / (ha.get_upper() - self.padding * 2)
-        self.x_po_rel_sw = event.x / ha.get_page_size()
-
     def sw_scroll_event(self, controller, _dx, dy):
         event = ControllerEvent(controller, *self.sw_pointer)
         if not event.state & Gdk.ModifierType.CONTROL_MASK:
