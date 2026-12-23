@@ -302,7 +302,6 @@ class PdfArranger(Gtk.Application):
         self.metadata = {}
         self.pressed_button = None
         self.click_path = None
-        self.selected_by_menu = False
         self.scroll_path = None
         self.rendering_thread = None
         self.export_process = None
@@ -2177,8 +2176,6 @@ class PdfArranger(Gtk.Application):
                          4: 'SAME_FILE', 5: 'SAME_FORMAT', 6:'INVERT', 7:'RANGE'}
         selectoption = selectoptions[option.get_int32()]
         model = self.iconview.get_model()
-        if selectoption != 'RANGE':
-            self.selected_by_menu = True
         if selectoption == 'ALL':
             self.iconview.select_all()
         elif selectoption == 'DESELECT':
@@ -2500,11 +2497,7 @@ class PdfArranger(Gtk.Application):
         if event.button == 2:
             self.iv_pan_view.click(event)
 
-        click_path_old = self.click_path
         self.click_path = iconview.get_path_at_pos(event.x, event.y)
-        selected_by_menu = self.selected_by_menu
-        if event.button == 1:
-            self.selected_by_menu = False
 
         # On shift-click, select all items from cursor up to the shift-clicked item.
         # On shift-ctrl-click, toggle selection for single items.
@@ -2522,26 +2515,17 @@ class PdfArranger(Gtk.Application):
                 if not cursor_path:
                     # No page was clicked yet: start from the first selected page
                     selection = iconview.get_selected_items()
-                    cursor_path = min(selection) if selection else self.click_path
+                    cursor_path = min(selection) if selection else Gtk.TreePath(0)
                     # Keep the scroll position, set_cursor scrolls to the cursor
                     sw_vadj = self.sw.get_vadjustment()
                     sw_vpos = sw_vadj.get_value()
                     iconview.set_cursor(cursor_path, None, False)
                     sw_vadj.set_value(sw_vpos)
-                if selected_by_menu:
-                    # Start a new range, don't add to e.g. "Select All"
-                    iconview.unselect_all()
+                iconview.unselect_all()
                 i_cursor = cursor_path[0]
                 i_click = self.click_path[0]
-                i_click_old = click_path_old[0] if click_path_old else i_click
-                range_start = min(i_cursor, i_click, i_click_old)
-                range_end = max(i_cursor, i_click, i_click_old)
-                for i in range(range_start, range_end + 1):
-                    path = Gtk.TreePath.new_from_indices([i])
-                    if min(i_cursor, i_click) <= i <= max(i_cursor, i_click):
-                        iconview.select_path(path)
-                    else:
-                        iconview.unselect_path(path)
+                for i in range(min(i_cursor, i_click), max(i_cursor, i_click) + 1):
+                    iconview.select_path(Gtk.TreePath.new_from_indices([i]))
             return Gdk.EVENT_STOP
 
         # Forget where cursor was when shift was pressed
@@ -2594,7 +2578,6 @@ class PdfArranger(Gtk.Application):
                               Gdk.KEY_KP_Page_Up, Gdk.KEY_KP_Page_Down]:
             # Move cursor, select pages and scroll with navigation keys
             self.iv_cursor.handler(iconview, event)
-            self.selected_by_menu = False
             self.iv_selection_changed(move_cursor_event=True)
             return Gdk.EVENT_STOP
         if self.config.is_popup_key_event(event):
@@ -3029,7 +3012,6 @@ class PdfArranger(Gtk.Application):
             # Clean selection
             # TO-DO: Maybe an additive selection to the previous selection
             self.iconview.unselect_all()
-            self.selected_by_menu = True
             for page in result_list:
                 # Because the model is zero indexed remove 1 from the page number
                 row = model[page-1]
