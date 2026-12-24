@@ -459,6 +459,20 @@ class PdfArranger(Gtk.Application):
             Adw.StyleManager.get_default().connect(
                 "notify::dark", self.__update_native_titlebar_theme)
 
+    def __maximize_native(self, window):
+        """Maximize the window with the Windows API (Windows only).
+
+        Gtk.Window.maximize() makes GTK keep a maximized layout for the window. With the
+        native title bar, GTK then enforces the size of the work area on the client area,
+        which excludes the title bar, at each relayout of the window (shown tooltip, text
+        typed in an entry, ...). The window gets too high and Windows un-maximizes it.
+        Without that layout GTK only follows the state set by Windows.
+        """
+        window.disconnect_by_func(self.__maximize_native)
+        SW_MAXIMIZE = 3
+        ctypes.windll.user32.ShowWindow(
+            ctypes.c_void_p(_win32_surface_handle(window.get_surface())), SW_MAXIMIZE)
+
     def __update_native_titlebar_theme(self, *_args):
         """Use a dark native title bar on Windows when the dark theme is active"""
         if not Adw or not self.window.get_realized():
@@ -876,7 +890,10 @@ class PdfArranger(Gtk.Application):
         self.set_title(APPNAME)
         self.window.set_application(self)
         if self.config.maximized():
-            self.window.maximize()
+            if os.name == 'nt':
+                self.window.connect('map', self.__maximize_native)
+            else:
+                self.window.maximize()
         self.window.set_default_size(*self.config.window_size(display))
         self.window.connect('close-request', self.on_quit)
         self.window.connect('notify::is-active', self.window_focus_in_out_event)
