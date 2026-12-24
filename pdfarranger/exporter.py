@@ -33,7 +33,7 @@ from gi.repository import Poppler
 import gettext
 _ = gettext.gettext
 
-from .core import Page, Sides
+from .core import Page, Sides, dialog_run, margins
 
 # pikepdf.Page.add_overlay()/add_underlay() can't place a page exactly
 # if for example LC_NUMERIC=fi_FI
@@ -544,19 +544,18 @@ def num_pages(filepath):
 
 class PrintSettingsWidget(Gtk.Grid):
     def __init__(self, scale_mode, auto_rotate):
-        super().__init__(margin=0, row_spacing=6, column_spacing=12, border_width=3)
-        lbl = Gtk.Label(_("Scale mode:"), margin=0)
-        self.combo = Gtk.ComboBoxText(margin=0)
+        super().__init__(row_spacing=6, column_spacing=12, **margins(3))
+        lbl = Gtk.Label(label=_("Scale mode:"))
+        self.combo = Gtk.ComboBoxText()
         self.combo.append("NONE", _("None"))
         self.combo.append("PRINTABLE", _("Fit to Printable Area"))
         self.combo.append("FULL", _("Fit to Full Page"))
         self.combo.set_active_id(scale_mode)
-        self.cb = Gtk.CheckButton(label=_("Auto Rotate"), margin=0)
+        self.cb = Gtk.CheckButton(label=_("Auto Rotate"))
         self.cb.set_active(auto_rotate)
         self.attach(lbl, 0, 1, 1, 1)
         self.attach(self.combo, 1, 1, 2, 1)
         self.attach(self.cb, 0, 2, 2, 1)
-        self.show_all()
 
     def get_scale_mode(self):
         return self.combo.get_active_id()
@@ -587,8 +586,12 @@ class PrintOperation(Gtk.PrintOperation):
     def __init__(self, app):
         super().__init__(embed_page_setup=True, support_selection=True)
         self.app = app
-        self.connect("create-custom-widget", self.create_custom_widget)
-        self.connect("custom-widget-apply", self.custom_widget_apply)
+        if os.name != 'nt':
+            # With GTK 4 the native Windows print dialog crashes when a custom widget is
+            # returned (GTK can no longer embed it in a Win32 property sheet page). On
+            # Windows the page handling options are asked in a dialog before, see run().
+            self.connect("create-custom-widget", self.create_custom_widget)
+            self.connect("custom-widget-apply", self.custom_widget_apply)
         self.connect("request-page-setup", self.request_page_setup)
         self.connect("begin-print", self.begin_print, None)
         self.connect("end-print", self.end_print, None)
@@ -669,15 +672,44 @@ class PrintOperation(Gtk.PrintOperation):
         page = self.temp_doc.get_page(page_num)
         page.render_for_printing(cairo_ctx)
 
+    def run_page_handling_dialog(self):
+        """Ask for the page handling options in a separate dialog.
+
+        Used on Windows where the options can not be shown as a custom tab of the native
+        print dialog. Return False if the user cancelled.
+        """
+        dialog = Gtk.Dialog(
+            title=_("Page Handling"),
+            transient_for=self.app.window,
+            modal=True,
+        )
+        dialog.add_buttons(
+            _("_Cancel"),
+            Gtk.ResponseType.CANCEL,
+            _("_OK"),
+            Gtk.ResponseType.OK,
+        )
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        widget = PrintSettingsWidget(self.scale_mode, self.auto_rotate)
+        box = Gtk.Box(**margins(12))
+        box.append(widget)
+        dialog.get_content_area().append(box)
+        response = dialog_run(dialog)
+        if response == Gtk.ResponseType.OK:
+            self.custom_widget_apply(self, widget)
+        dialog.destroy()
+        return response == Gtk.ResponseType.OK
+
     def run(self):
+        if os.name == 'nt' and not self.run_page_handling_dialog():
+            return
         result = super().run(Gtk.PrintOperationAction.PRINT_DIALOG, self.app.window)
         if result == Gtk.PrintOperationResult.ERROR:
             dialog = Gtk.MessageDialog(
-                self.app.window,
-                0,
-                Gtk.MessageType.ERROR,
-                Gtk.ButtonsType.CLOSE,
-                self.get_error(),
+                transient_for=self.app.window,
+                message_type=Gtk.MessageType.ERROR,
+                buttons=Gtk.ButtonsType.CLOSE,
+                text=self.get_error(),
             )
-            dialog.run()
+            dialog_run(dialog)
             dialog.destroy()
