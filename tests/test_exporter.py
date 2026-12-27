@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 import os
+import tempfile
 import packaging.version as version
 from typing import Any, List, Tuple
 import unittest
@@ -49,6 +50,72 @@ class LayerPage:
 
 
 class ExporterTest(unittest.TestCase):
+
+    def grouped_export(self, start_with_empty, group_size, password=''):
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, 'source.pdf')
+            with pikepdf.Pdf.new() as pdf:
+                for width in (100, 200, 300, 400, 500):
+                    pdf.add_blank_page(page_size=(width, 600))
+                with pdf.open_outline() as outline:
+                    for i in range(5):
+                        outline.root.append(pikepdf.OutlineItem(str(i + 1), i))
+                pdf.save(source)
+            config = Mock()
+            config.start_with_empty.return_value = start_with_empty
+            order = [5, 2, 2, 4, 1]
+            pages = [Page(n, copyname=source, angle=90 if i == 2 else 0) for i, n in enumerate(order)]
+            groups = [order[i:i + group_size] for i in range(0, len(order), group_size)]
+            targets = [os.path.join(directory, f'part-{i}.pdf') for i in range(len(groups))]
+            export([(source, '')], pages, {'dc:title': 'Grouped'}, targets, config, None,
+                   pages_per_file=group_size, output_password=password)
+            for i, (filename, group) in enumerate(zip(targets, groups)):
+                if password:
+                    with self.assertRaises(pikepdf.PasswordError):
+                        pikepdf.open(filename)
+                with pikepdf.open(filename, password=password) as pdf:
+                    self.assertEqual([p.MediaBox[2] for p in pdf.pages], [n * 100 for n in group])
+                    self.assertEqual([p.get('/Rotate', 0) for p in pdf.pages],
+                                     [90 if i * group_size + j == 2 else 0 for j in range(len(group))])
+                    with pdf.open_metadata() as meta:
+                        self.assertEqual(meta['dc:title'], 'Grouped')
+                    if 1 < group_size < len(order):
+                        with pdf.open_outline() as outline:
+                            self.assertEqual([b.title for b in outline.root], sorted(set(map(str, group))))
+                            for bookmark in outline.root:
+                                page = pdf.pages[group.index(int(bookmark.title))]
+                                self.assertEqual(bookmark.destination[0].objgen, page.objgen)
+
+    def test_grouped_exports(self):
+        for start_with_empty in [True, False]:
+            if not start_with_empty and version.parse(pikepdf.__version__) < version.Version('8.0.0'):
+                continue
+            for size in (1, 2, 3, 5):
+                with self.subTest(start_with_empty=start_with_empty, size=size):
+                    self.grouped_export(start_with_empty, size, 'sample' if size == 2 else '')
+
+    def test_invalid_grouping_does_not_write_partial_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            targets = [os.path.join(directory, f'part-{i}.pdf') for i in range(2)]
+            for size in (0, -1, 1.5, 1, 3):
+                with self.subTest(size=size), self.assertRaises(ValueError):
+                    export([(file('basic'), '')], [Page(1), Page(2), Page(3)], {}, targets,
+                           Mock(), None, pages_per_file=size)
+                self.assertEqual(os.listdir(directory), [])
+
+    def test_cancelled_grouped_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            targets = [os.path.join(directory, f'part-{i}.pdf') for i in range(2)]
+            cancelled = Mock()
+            cancelled.is_set.return_value = True
+            config = Mock()
+            for start_with_empty in [True, False]:
+                if not start_with_empty and version.parse(pikepdf.__version__) < version.Version('8.0.0'):
+                    continue
+                config.start_with_empty.return_value = start_with_empty
+                export([(file('basic'), '')], [Page(1), Page(2), Page(3)], {}, targets,
+                       config, cancelled, pages_per_file=2)
+                self.assertEqual(os.listdir(directory), [])
 
     def compare_files(self, actual_file: str, expected_file: str) -> Tuple[bool, str]:
         """

@@ -391,7 +391,39 @@ def get_max_pdf_version(pdf_list: List[pikepdf.Pdf]) -> str:
     return max(*versions)
 
 
-def export_doc(pdf_input, pages, mdata, files_out, quit_flag, test_mode=False, output_password=None):
+def output_file_count(page_count, pages_per_file):
+    """Count a final partial group as one file."""
+    if not isinstance(pages_per_file, int) or pages_per_file < 1:
+        raise ValueError("Pages per file must be positive")
+    return (page_count + pages_per_file - 1) // pages_per_file
+
+
+def _save_page_groups(pdf_input, pdf_output, pages, mdata, files_out, quit_flag,
+                      pages_per_file, max_version, output_password):
+    """Split the transformed pages, after temporary layer pages have been removed."""
+    from . import exporter_outlines
+
+    encryption = False
+    if output_password:
+        encryption = pikepdf.Encryption(user=output_password, owner=output_password, R=6)
+    has_outlines = pages_per_file > 1 and any(pikepdf.Name.Outlines in pdf.Root for pdf in pdf_input)
+    for index, filename in enumerate(files_out):
+        start = index * pages_per_file
+        stop = min(start + pages_per_file, len(pages))
+        with pikepdf.Pdf.new() as outpdf:
+            _set_meta(mdata, pdf_input, outpdf)
+            for n in range(start, stop):
+                if quit_flag is not None and quit_flag.is_set():
+                    return
+                outpdf.pages.append(pdf_output.pages[n])
+            if has_outlines:
+                exporter_outlines.rebuild_outlines(pdf_input, outpdf, pages[start:stop])
+            _remove_unreferenced_resources(outpdf)
+            outpdf.save(filename, min_version=max_version, encryption=encryption)
+
+
+def export_doc(pdf_input, pages, mdata, files_out, quit_flag, test_mode=False, output_password=None,
+               pages_per_file=1):
     """Same as export() but with pikepdf.PDF objects instead of files"""
     pdf_output = pikepdf.Pdf.new()
     max_version = get_max_pdf_version([pdf_output, *pdf_input])
@@ -407,21 +439,11 @@ def export_doc(pdf_input, pages, mdata, files_out, quit_flag, test_mode=False, o
             exporter_outlines.rebuild_outlines(pdf_input, pdf_output, pages)
         mdata = metadata.merge_doc(mdata, pdf_input)
         password = output_password
-    if password:
-        encryption = pikepdf.Encryption(user=password, owner=password, R=6)
-    else:
-        encryption = False
     if len(files_out) > 1:
-        for n, page in enumerate(pdf_output.pages):
-            if quit_flag is not None and quit_flag.is_set():
-                return
-            outpdf = pikepdf.Pdf.new()
-            _set_meta(mdata, pdf_input, outpdf)
-            # works without make_indirect as already applied to this page
-            outpdf.pages.append(page)
-            _remove_unreferenced_resources(outpdf)
-            outpdf.save(files_out[n], min_version=max_version, encryption=encryption)
+        _save_page_groups(pdf_input, pdf_output, pages, mdata, files_out, quit_flag,
+                          pages_per_file, max_version, password)
     else:
+        encryption = pikepdf.Encryption(user=password, owner=password, R=6) if password else False
         if isinstance(files_out[0], str):
             if not test_mode:
                 _set_meta(mdata, pdf_input, pdf_output)
@@ -483,13 +505,14 @@ def _create_job(files: List[List[str]], pages: List[Page], files_out: List[str],
 
 
 def export_doc_job(pdf_input: List[pikepdf.Pdf], files: List[List[str]], pages: List[Page], mdata, files_out: List[str],
-                   quit_flag, test_mode: bool = False, output_password = None) -> None:
+                   quit_flag, test_mode: bool = False, output_password=None, pages_per_file=1) -> None:
     """  Same as export() but uses the pikepdf Job interface. Requires pikedf >= 8.0. """
     if not isinstance(files_out[0], str):
         # Do not encrypt when printing
         output_password = None
     job = _create_job(files, pages, files_out, quit_flag, test_mode, output_password=output_password)
-    password = None
+    if job is None:
+        return
 
     pdf_output = job.create_pdf()
     max_version = get_max_pdf_version([pdf_output, *pdf_input])
@@ -502,33 +525,30 @@ def export_doc_job(pdf_input: List[pikepdf.Pdf], files: List[List[str]], pages: 
         # Only needed when saving to file, not when printing
         mdata = metadata.merge_doc(mdata, pdf_input)
     if len(files_out) > 1:
-        if output_password:
-            encryption = pikepdf.Encryption(user=password, owner=password, R=6)
-        else:
-            encryption = False
-        for n, page in enumerate(pdf_output.pages):
-            if quit_flag is not None and quit_flag.is_set():
-                return
-            outpdf = pikepdf.Pdf.new()
-            _set_meta(mdata, pdf_input, outpdf)
-            outpdf.pages.append(page)
-            _remove_unreferenced_resources(outpdf)
-            outpdf.save(files_out[n], min_version=max_version, encryption=encryption)
+        _save_page_groups(pdf_input, pdf_output, pages, mdata, files_out, quit_flag,
+                          pages_per_file, max_version, output_password)
     else:
         if isinstance(files_out[0], str) and not test_mode:
             _set_meta(mdata, [pdf_output], pdf_output)
         job.write_pdf(pdf_output)
 
 
-def export(files, pages, mdata, files_out, config, quit_flag, test_mode=False, **kwargs):
+def export(files, pages, mdata, files_out, config, quit_flag, test_mode=False, pages_per_file=None, **kwargs):
+    """By default, write all pages to one file or one page per output file."""
+    if pages_per_file is None and len(files_out) > 1:
+        pages_per_file = 1
+    if pages_per_file is not None and output_file_count(len(pages), pages_per_file) != len(files_out):
+        raise ValueError("Number of output files does not match page groups")
     pdf_input = [
         pikepdf.open(copyname, password=password) for copyname, password in files
     ]
     output_password = kwargs.get("output_password")
     if config.start_with_empty():
-        export_doc(pdf_input, pages, mdata, files_out, quit_flag, test_mode, output_password=output_password)
+        export_doc(pdf_input, pages, mdata, files_out, quit_flag, test_mode,
+                   output_password=output_password, pages_per_file=pages_per_file)
     else:
-        export_doc_job(pdf_input, files, pages, mdata, files_out, quit_flag, test_mode, output_password=output_password)
+        export_doc_job(pdf_input, files, pages, mdata, files_out, quit_flag, test_mode,
+                       output_password=output_password, pages_per_file=pages_per_file)
 
 
 def num_pages(filepath):
