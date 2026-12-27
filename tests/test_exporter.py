@@ -51,7 +51,7 @@ class LayerPage:
 
 class ExporterTest(unittest.TestCase):
 
-    def grouped_export(self, start_with_empty, group_size, password=''):
+    def grouped_export(self, start_with_empty, group_size, password):
         with tempfile.TemporaryDirectory() as directory:
             source = os.path.join(directory, 'source.pdf')
             with pikepdf.Pdf.new() as pdf:
