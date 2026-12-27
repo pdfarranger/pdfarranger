@@ -95,8 +95,12 @@ if os.name == 'nt':
     from winreg import HKEY_CURRENT_USER, QueryValueEx, OpenKey
     # Add support for dnd to other instance and insert file at drop location in Windows
     os.environ['GDK_WIN32_USE_EXPERIMENTAL_OLE2_DND'] = 'true'
-    # Use client side decorations. Will also enable window moving with Win + left/right
-    os.environ['GTK_CSD'] = '1'
+    # Use the native Windows title bar and frame. GTK 4 emulates moving client side
+    # decorated windows itself, so Aero Snap (dragging to a screen edge) does not work and
+    # dragging a maximized window places it at a wrong position relative to the cursor.
+    # GTK 4 defaults to client side decorations on Windows, so it must be disabled here.
+    # See PdfArranger.__use_native_titlebar().
+    os.environ['GTK_CSD'] = '0'
 
 import gi
 
@@ -244,6 +248,21 @@ def is_ctrl_pressed():
     """Read if control key is pressed on Windows"""
     VK_CONTROL = 0x11
     return bool(ctypes.windll.user32.GetAsyncKeyState(VK_CONTROL) & 0x8000)
+
+
+def _win32_surface_handle(surface):
+    """Return the HWND of a Gdk.Surface on Windows.
+
+    There is no GdkWin32 typelib, so gdk_win32_surface_get_handle() is called with ctypes.
+    """
+    capsule_get_pointer = ctypes.pythonapi.PyCapsule_GetPointer
+    capsule_get_pointer.restype = ctypes.c_void_p
+    capsule_get_pointer.argtypes = [ctypes.py_object, ctypes.c_char_p]
+    surface_ptr = capsule_get_pointer(surface.__gpointer__, None)
+    get_handle = ctypes.CDLL('libgtk-4-1.dll').gdk_win32_surface_get_handle
+    get_handle.restype = ctypes.c_void_p
+    get_handle.argtypes = [ctypes.c_void_p]
+    return get_handle(surface_ptr)
 
 
 class PdfArranger(Gtk.Application):
@@ -403,7 +422,116 @@ class PdfArranger(Gtk.Application):
         self.uiXML = b
         self.window = self.uiXML.get_object("main_window")
         self.window.set_default_icon_name(ICON_ID)
+        self.header_bar = b.get_object("header_bar")
+        if os.name == 'nt':
+            self.__use_native_titlebar(b)
         return b
+
+    def __use_native_titlebar(self, b):
+        """Replace the header bar by a toolbar below the native Windows title bar.
+
+        A Gtk.Window with a titlebar widget always uses client side decorations, so the
+        buttons of the header bar are moved to a plain toolbar at the top of the window.
+        A plain box is used because Gtk.HeaderBar contains a Gtk.WindowHandle which would
+        move the window with the GTK emulation again.
+        """
+        header_bar = self.header_bar
+        start_box = b.get_object("header_start_box")
+        # Gtk.HeaderBar.pack_end() packs from right to left
+        end_widgets = [b.get_object(name) for name in
+                       ("header_rotate_box", "header_zoom_box", "main_menu_button")]
+        for w in [start_box] + end_widgets:
+            header_bar.remove(w)
+        self.window.set_titlebar(None)
+
+        toolbar = Gtk.CenterBox(**margins(0))
+        toolbar.add_css_class("toolbar")
+        toolbar.set_start_widget(start_box)
+        end_box = Gtk.Box(spacing=6)
+        for w in end_widgets:
+            end_box.append(w)
+        toolbar.set_end_widget(end_box)
+        b.get_object("main_box").prepend(toolbar)
+        self.header_bar = toolbar
+
+        self.window.connect("realize", self.__update_native_titlebar_theme)
+        self.window.connect("realize", self.__filter_false_unmaximize)
+        b.get_object("main_menu_button").connect("notify::popover", self.__filter_false_menu_move)
+        if Adw:
+            Adw.StyleManager.get_default().connect(
+                "notify::dark", self.__update_native_titlebar_theme)
+
+    def __filter_false_unmaximize(self, window):
+        """Prevent window from unmaximizing on tooltip/redraws (Windows only)."""
+        flags = 0x0003  # SWP_NOSIZE | SWP_NOMOVE
+        user32 = ctypes.windll.user32
+        self.__hook_win32_wndproc(
+            window, flags, lambda h: window.is_maximized() and user32.IsZoomed(h))
+
+    def __filter_false_menu_move(self, menu_button, _pspec):
+        """Prevent main menu popover from jumping/flickering on hover (Windows only)."""
+        flags = 0x0002  # SWP_NOMOVE
+        popover = menu_button.get_popover()
+        if popover:
+            popover.connect(
+                "realize", lambda p: self.__hook_win32_wndproc(p, flags, lambda _: p.get_mapped()))
+
+    def __hook_win32_wndproc(self, widget, flags, condition):
+        """Filter WM_WINDOWPOSCHANGING on Windows to prevent false moves/resizes."""
+        try:
+            hwnd = _win32_surface_handle(widget.get_surface())
+            user32 = ctypes.windll.user32
+            args = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+            WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, *args)
+            user32.CallWindowProcW.argtypes = [ctypes.c_void_p, *args]
+            user32.CallWindowProcW.restype = ctypes.c_ssize_t
+            user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, WNDPROC]
+            user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+            flags_offset = ctypes.sizeof(ctypes.c_void_p) * 2 + ctypes.sizeof(ctypes.c_int) * 4
+
+            def wnd_proc(h, msg, wp, lp):
+                if msg == 0x0046 and condition(h):  # 0x0046 = WM_WINDOWPOSCHANGING
+                    ctypes.c_uint.from_address(lp + flags_offset).value |= flags
+                return user32.CallWindowProcW(old_proc, h, msg, wp, lp)
+
+            widget._win32_wndproc = WNDPROC(wnd_proc)
+            old_proc = user32.SetWindowLongPtrW(hwnd, -4, widget._win32_wndproc)  # -4 = GWL_WNDPROC
+        except (OSError, AttributeError, TypeError):
+            # Only a workaround; fall back silently if the native handle is unavailable.
+            pass
+
+    def __maximize_native(self, window):
+        """Maximize the window with the Windows API (Windows only).
+
+        Gtk.Window.maximize() makes GTK keep a maximized layout for the window. With the
+        native title bar, GTK then enforces the size of the work area on the client area,
+        which excludes the title bar, at each relayout of the window (shown tooltip, text
+        typed in an entry, ...). The window gets too high and Windows un-maximizes it.
+        Without that layout GTK only follows the state set by Windows.
+        """
+        window.disconnect_by_func(self.__maximize_native)
+        SW_MAXIMIZE = 3
+        ctypes.windll.user32.ShowWindow(
+            ctypes.c_void_p(_win32_surface_handle(window.get_surface())), SW_MAXIMIZE)
+
+    def __update_native_titlebar_theme(self, *_args):
+        """Use a dark native title bar on Windows when the dark theme is active"""
+        if not Adw or not self.window.get_realized():
+            return
+        try:
+            hwnd = _win32_surface_handle(self.window.get_surface())
+            dark = ctypes.c_int(int(Adw.StyleManager.get_default().get_dark()))
+            # DWMWA_USE_IMMERSIVE_DARK_MODE is 20 since Windows 10 20H1 and 19 before
+            for attribute in (20, 19):
+                r = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    ctypes.c_void_p(hwnd), attribute, ctypes.byref(dark), ctypes.sizeof(dark))
+                if r == 0:
+                    break
+        except (OSError, AttributeError, TypeError):
+            # The dark title bar is only cosmetic. If the GTK DLL, its symbol or
+            # dwmapi.dll can not be loaded (or the surface has no __gpointer__),
+            # keep the default light title bar instead of failing.
+            pass
 
     def __create_menus(self):
         b = Gtk.Builder()
@@ -803,7 +931,10 @@ class PdfArranger(Gtk.Application):
         self.set_title(APPNAME)
         self.window.set_application(self)
         if self.config.maximized():
-            self.window.maximize()
+            if os.name == 'nt':
+                self.window.connect('map', self.__maximize_native)
+            else:
+                self.window.maximize()
         self.window.set_default_size(*self.config.window_size(display))
         self.window.connect('close-request', self.on_quit)
         self.window.connect('notify::is-active', self.window_focus_in_out_event)
@@ -3010,7 +3141,7 @@ class PdfArranger(Gtk.Application):
 
     def on_action_fullscreen(self, _action, _param, _unknown):
         """Toggle fullscreen mode."""
-        header_bar = self.uiXML.get_object('header_bar')
+        header_bar = self.header_bar
         if header_bar.get_visible():
             self.window.fullscreen()
             header_bar.set_visible(False)

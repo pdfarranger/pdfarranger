@@ -49,7 +49,7 @@ along with PDF Arranger.  If not, see <http://www.gnu.org/licenses/>.
           </object>
         </property>
         <child>
-          <object class="GtkBox">
+          <object class="GtkBox" id="header_start_box">
             <property name="homogeneous">True</property>
             <child>
               <object class="GtkButton">
@@ -98,7 +98,7 @@ along with PDF Arranger.  If not, see <http://www.gnu.org/licenses/>.
           </object>
         </child>
         <child type="end">
-          <object class="GtkBox">
+          <object class="GtkBox" id="header_zoom_box">
             <property name="homogeneous">True</property>
             <child>
               <object class="GtkButton">
@@ -130,7 +130,7 @@ along with PDF Arranger.  If not, see <http://www.gnu.org/licenses/>.
           </object>
         </child>
         <child type="end">
-          <object class="GtkBox">
+          <object class="GtkBox" id="header_rotate_box">
             <property name="homogeneous">True</property>
             <child>
               <object class="GtkButton">
