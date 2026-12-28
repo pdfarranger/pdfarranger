@@ -17,6 +17,8 @@
 from gi.repository import Gtk
 import gettext
 
+from .core import dialog_run, margins, box_pack_start
+
 _ = gettext.gettext
 
 class Dialog(Gtk.Dialog):
@@ -24,18 +26,16 @@ class Dialog(Gtk.Dialog):
     def __init__(self, window):
         super().__init__(
             title=_("Split Pages"),
-            parent=window,
-            flags=Gtk.DialogFlags.MODAL,
-            buttons=(
-                _("_Cancel"),
-                Gtk.ResponseType.CANCEL,
-                _("_OK"),
-                Gtk.ResponseType.OK,
-            ),
+            transient_for=window,
+            modal=True,
         )
-        buttonbox = self.get_action_area()
-        buttons = buttonbox.get_children()
-        self.set_focus(buttons[1])
+        self.add_buttons(
+            _("_Cancel"),
+            Gtk.ResponseType.CANCEL,
+            _("_OK"),
+            Gtk.ResponseType.OK,
+        )
+        self.set_focus(self.get_widget_for_response(Gtk.ResponseType.OK))
         self.set_resizable(False)
         self.split_count = {'vertical' : 2, 'horizontal' : 1}
         self.even_splits = {'vertical' : True, 'horizontal' : True}
@@ -50,28 +50,25 @@ class Dialog(Gtk.Dialog):
         self.checkbuttons = {'vertical' : self.vcheck, 'horizontal' : self.hcheck}
 
         hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        self.vbox.pack_start(hbox, True, True, 0)
+        box_pack_start(self.get_content_area(), hbox, True, True, 0)
         for direction in ['vertical', 'horizontal']:
             frame = self._build_frame(direction)
-            hbox.pack_start(frame, True, True, 0)
-        self.show_all()
+            box_pack_start(hbox, frame, True, True, 0)
 
     def _build_frame(self, direction):
         frame_txt = {'vertical' : _("Columns"), 'horizontal' : _("Rows")}
         label_txt = {'vertical' : _("Vertical Splits"), 'horizontal' : _("Horizontal Splits")}
         checkbutton_txt = {'vertical' : _("Equal column width"), 'horizontal' : _("Equal row height")}
 
-        frame = Gtk.Frame(label=frame_txt[direction])
-        frame.props.margin = 8
+        frame = Gtk.Frame(label=frame_txt[direction], **margins(8))
         frame.props.margin_bottom = 0
         grid = Gtk.Grid()
-        frame.add(grid)
-        label = Gtk.Label(label_txt[direction])
-        label.set_alignment(0.0, 0.5)
-        label.props.margin = 8
+        frame.set_child(grid)
+        label = Gtk.Label(label=label_txt[direction], xalign=0.0, yalign=0.5, **margins(8))
         label.props.margin_bottom = 6
         grid.attach(label, 0, 0, width=1, height=1)
-        adjustment = Gtk.Adjustment(value=self.split_count[direction], lower=1, upper=10, step_incr=1)
+        adjustment = Gtk.Adjustment(value=self.split_count[direction], lower=1, upper=10,
+                                    step_increment=1)
         self.spinbuttons[direction].set_adjustment(adjustment)
         self.spinbuttons[direction].connect("value-changed", self._update_split, direction)
         grid.attach(self.spinbuttons[direction], 1, 0, width=1, height=1)
@@ -165,7 +162,7 @@ class Dialog(Gtk.Dialog):
         self._update_split(None, direction)
 
     def run_get(self):
-        result = self.run()
+        result = dialog_run(self)
         vcrops = None
         hcrops = None
         if result == Gtk.ResponseType.OK:

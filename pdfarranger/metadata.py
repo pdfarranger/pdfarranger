@@ -24,9 +24,10 @@ import traceback
 from datetime import datetime
 from dateutil import parser
 import gi
-gi.require_version('Gtk', '3.0')
+gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk
 from gi.repository import Pango
+from .core import dialog_run, margins, box_pack_start
 _ = gettext.gettext
 
 # The producer property can be overridden by pikepdf
@@ -182,12 +183,12 @@ class _EditedEventHandler(object):
         except ValueError:
             if string:
                 msg = _('Invalid date format. Input discarded.')
-                d = Gtk.MessageDialog(parent=parent,
-                                      flags=Gtk.DialogFlags.MODAL,
-                                      type=Gtk.MessageType.ERROR,
+                d = Gtk.MessageDialog(transient_for=parent,
+                                      modal=True,
+                                      message_type=Gtk.MessageType.ERROR,
                                       buttons=Gtk.ButtonsType.OK,
-                                      message_format=msg)
-                d.run()
+                                      text=msg)
+                dialog_run(d)
                 d.destroy()
             return ''
 
@@ -211,10 +212,10 @@ def edit(metadata, pdffiles, parent):
     :param parent: The parent window
     """
     dialog = Gtk.Dialog(title=_('Edit properties'),
-                        parent=parent,
-                        flags=Gtk.DialogFlags.MODAL,
-                        buttons=(_("_Cancel"), Gtk.ResponseType.CANCEL,
-                                 _("_OK"), Gtk.ResponseType.OK))
+                        transient_for=parent,
+                        modal=True)
+    dialog.add_buttons(_("_Cancel"), Gtk.ResponseType.CANCEL,
+                       _("_OK"), Gtk.ResponseType.OK)
     ok_button = dialog.get_widget_for_response(response_id = Gtk.ResponseType.OK)
     ok_button.grab_focus()
     # Property, Value, XMP name (hidden)
@@ -237,12 +238,11 @@ def edit(metadata, pdffiles, parent):
             renderer.connect("editing-canceled", handler.canceled)
         column = Gtk.TreeViewColumn(title, renderer, text=i)
         treeview.append_column(column)
-    treeview.props.margin = 12
+    treeview.set_properties(**margins(12))
     treeview.set_enable_search(False)
     treeview.set_cursor(Gtk.TreePath(0), treeview.get_column(1), True)
-    dialog.vbox.pack_start(treeview, True, True, 0)
-    dialog.show_all()
-    result = dialog.run()
+    box_pack_start(dialog.get_content_area(), treeview, True, True, 0)
+    result = dialog_run(dialog)
     r = result == Gtk.ResponseType.OK
     dialog.destroy()
     if r:
