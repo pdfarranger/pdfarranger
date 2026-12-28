@@ -38,37 +38,37 @@ Pip will automatically install the latest pikepdf if there is no pikepdf install
 
 ```
 sudo apt-get install python3-pip python3-wheel python3-gi python3-gi-cairo \
-    gir1.2-gtk-3.0 gir1.2-poppler-0.18 gir1.2-handy-1 python3-setuptools \
+    gir1.2-gtk-4.0 gir1.2-poppler-0.18 gir1.2-adw-1 python3-setuptools \
     gettext python3-dateutil python3-venv
 ```
 
 **On Arch Linux**
 
 ```
-sudo pacman -S poppler-glib python-pip python-gobject gtk3 python-cairo libhandy
+sudo pacman -S poppler-glib python-pip python-gobject gtk4 python-cairo libadwaita
 ```
 
 **On Fedora**
 
 ```
-sudo dnf install poppler-glib python3-pip python3-gobject gtk3 python3-cairo \
-    python3-wheel python3-pikepdf python3-img2pdf python3-dateutil libhandy
+sudo dnf install poppler-glib python3-pip python3-gobject gtk4 python3-cairo \
+    python3-wheel python3-pikepdf python3-img2pdf python3-dateutil libadwaita
 ```
 
 **On openSUSE**
 
 ```
 sudo zypper install python3-pip python3-wheel python3-gobject \
-    python3-gobject-cairo typelib-1_0-Gtk-3_0 typelib-1_0-Poppler-0_18 \
-    typelib-1_0-Handy-1_0 python3-setuptools gettext python3-dateutil
+    python3-gobject-cairo typelib-1_0-Gtk-4_0 typelib-1_0-Poppler-0_18 \
+    typelib-1_0-Adw-1 python3-setuptools gettext python3-dateutil
 ```
 
 **On FreeBSD**
 
 ```
 sudo pkg install devel/gettext devel/py-gobject3 devel/py-pip \
-    graphics/poppler-glib textproc/py-pikepdf x11-toolkits/gtk30 \
-    x11-toolkits/libhandy
+    graphics/poppler-glib textproc/py-pikepdf x11-toolkits/gtk40 \
+    x11-toolkits/libadwaita
 ```
 
 **Install PDF Arranger in a virtual environment**

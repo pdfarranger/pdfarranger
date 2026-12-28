@@ -33,7 +33,7 @@ from gi.repository import Poppler
 import gettext
 _ = gettext.gettext
 
-from .core import Page, Sides
+from .core import Page, Sides, dialog_run, margins
 
 # pikepdf.Page.add_overlay()/add_underlay() can't place a page exactly
 # if for example LC_NUMERIC=fi_FI
@@ -544,19 +544,18 @@ def num_pages(filepath):
 
 class PrintSettingsWidget(Gtk.Grid):
     def __init__(self, scale_mode, auto_rotate):
-        super().__init__(margin=0, row_spacing=6, column_spacing=12, border_width=3)
-        lbl = Gtk.Label(_("Scale mode:"), margin=0)
-        self.combo = Gtk.ComboBoxText(margin=0)
+        super().__init__(row_spacing=6, column_spacing=12, **margins(3))
+        lbl = Gtk.Label(label=_("Scale mode:"))
+        self.combo = Gtk.ComboBoxText()
         self.combo.append("NONE", _("None"))
         self.combo.append("PRINTABLE", _("Fit to Printable Area"))
         self.combo.append("FULL", _("Fit to Full Page"))
         self.combo.set_active_id(scale_mode)
-        self.cb = Gtk.CheckButton(label=_("Auto Rotate"), margin=0)
+        self.cb = Gtk.CheckButton(label=_("Auto Rotate"))
         self.cb.set_active(auto_rotate)
         self.attach(lbl, 0, 1, 1, 1)
         self.attach(self.combo, 1, 1, 2, 1)
         self.attach(self.cb, 0, 2, 2, 1)
-        self.show_all()
 
     def get_scale_mode(self):
         return self.combo.get_active_id()
@@ -673,11 +672,10 @@ class PrintOperation(Gtk.PrintOperation):
         result = super().run(Gtk.PrintOperationAction.PRINT_DIALOG, self.app.window)
         if result == Gtk.PrintOperationResult.ERROR:
             dialog = Gtk.MessageDialog(
-                self.app.window,
-                0,
-                Gtk.MessageType.ERROR,
-                Gtk.ButtonsType.CLOSE,
-                self.get_error(),
+                transient_for=self.app.window,
+                message_type=Gtk.MessageType.ERROR,
+                buttons=Gtk.ButtonsType.CLOSE,
+                text=self.get_error(),
             )
-            dialog.run()
+            dialog_run(dialog)
             dialog.destroy()
