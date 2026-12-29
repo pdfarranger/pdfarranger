@@ -46,10 +46,11 @@ def addlocale(name):
 addlocale("gtk40")
 
 
-# Add icons
+# Add icons and cursors
 addfile('share/icons/Adwaita/index.theme')
 addfile('share/icons/Adwaita/symbolic/actions/object-rotate-left-symbolic.svg')
 addfile('share/icons/Adwaita/symbolic/actions/object-rotate-right-symbolic.svg')
+addfile('share/icons/Adwaita/cursors/copy.cur')
 
 
 required_dlls = [
