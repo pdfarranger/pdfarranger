@@ -46,51 +46,11 @@ def addlocale(name):
 addlocale("gtk40")
 
 
-def addicons():
-    addfile("share/icons/hicolor/index.theme")
-    addfile("share/icons/Adwaita/index.theme")
-    for i in ['places/folder', 'mimetypes/text-x-generic']:
-        addfile(os.path.join('share/icons/Adwaita/16x16/', i + '.png'))
-    icons = [
-        'places/user-desktop',
-        'places/user-home',
-        'actions/bookmark-new',
-        'actions/document-open-recent',
-        'actions/folder-new',
-        'actions/list-add',
-        'actions/list-remove',
-        'actions/media-eject',
-        'actions/document-save',
-        'actions/document-save-as',
-        'actions/document-open',
-        'actions/insert-image',
-        'actions/object-rotate-left',
-        'actions/object-rotate-right',
-        'actions/open-menu',
-        'actions/zoom-in',
-        'actions/zoom-out',
-        'actions/go-up',
-        'actions/go-down',
-        'ui/pan-down',
-        'ui/pan-end',
-        'ui/pan-start',
-        'ui/pan-up',
-        'ui/window-close',
-        'ui/window-maximize',
-        'ui/window-minimize',
-        'ui/window-restore',
-        'devices/drive-harddisk',
-        'devices/drive-optical',
-        'places/folder-documents',
-        'places/folder-download',
-        'places/folder-music',
-        'places/folder-pictures',
-        'places/folder-videos',
-        'places/user-trash',
-    ]
+# Add icons
+addfile('share/icons/Adwaita/index.theme')
+addfile('share/icons/Adwaita/symbolic/actions/object-rotate-left-symbolic.svg')
+addfile('share/icons/Adwaita/symbolic/actions/object-rotate-right-symbolic.svg')
 
-    for i in icons:
-        addfile(os.path.join('share/icons/Adwaita/symbolic/', i + '-symbolic.svg'))
 
 required_dlls = [
     'poppler-glib-8',
@@ -128,7 +88,6 @@ addfile("lib/gdk-pixbuf-2.0/2.10.0/loaders/pixbufloader_svg.dll")
 addfile("lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader-png.dll")
 addfile("lib/gdk-pixbuf-2.0/2.10.0/loaders.cache")
 addfile("share/glib-2.0/schemas/gschemas.compiled")
-addicons()
 
 
 # Add encoding files required to correctly display Chinese, Japanese, Korean
