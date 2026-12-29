@@ -1436,6 +1436,8 @@ class PdfArranger(Gtk.Application):
             upper_limit = vadjustment.get_upper() - lower_limit
             vadjustment.set_lower(lower_limit)
             vadjustment.set_upper(upper_limit)
+            if vadjustment.get_value() < lower_limit:
+                vadjustment.set_value(lower_limit)
 
     def confirm_dialog(self, msg, action):
         """A dialog for confirmation of an action."""
