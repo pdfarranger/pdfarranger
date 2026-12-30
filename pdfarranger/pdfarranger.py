@@ -3759,10 +3759,10 @@ class EncryptionPasswordDialog(Gtk.Dialog):
         )
         self.password = password
         self.set_default_response(Gtk.ResponseType.OK)
-        self.entry = Gtk.Entry()
+        self.entry = Gtk.Entry(**margins(6))
         self.entry.set_visibility(False)
         self.entry.set_activates_default(True)
-        self.entry.set_width_chars(30)
+        self.entry.set_size_request(250, -1)
         box_pack_start(self.get_content_area(), self.entry, False, False, 0)
         self.set_resizable(False)
 
