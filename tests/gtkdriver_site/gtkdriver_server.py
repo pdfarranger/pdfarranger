@@ -554,6 +554,13 @@ def _cmd_set_text(node_id, text):
     widget.set_text(text)
     return True
 
+def _cmd_clear_clipboard():
+    from gi.repository import Gdk
+
+    # Become the owner of the clipboard, without any content
+    Gdk.Display.get_default().get_clipboard().set_content(None)
+    return True
+
 
 _COMMANDS = {
     "windows": _cmd_windows,
@@ -565,4 +572,5 @@ _COMMANDS = {
     "activate": _cmd_activate,
     "grab_focus": _cmd_grab_focus,
     "set_text": _cmd_set_text,
+    "clear_clipboard": _cmd_clear_clipboard,
 }

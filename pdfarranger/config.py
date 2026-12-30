@@ -21,8 +21,7 @@ import sys
 import gettext
 import packaging.version as version
 import pikepdf
-from gi.repository import Gdk
-from gi.repository import Gtk
+from gi.repository import Gdk, Gtk, GObject, Gio, GLib
 
 from .exporter import PrintSettingsWidget
 from .core import dialog_run, margins, box_pack_start
@@ -107,6 +106,198 @@ LANGUAGE_NAMES = {
     'zh_CN': '简体中文',
     'zh_TW': '繁體中文',
 }
+
+
+class PaperSize(GObject.Object):
+    """One row of the paper size table"""
+    __gtype_name__ = "PdfArrangerPaperSize"
+
+    name = GObject.Property(type=str, default="")
+    width = GObject.Property(type=float, default=0.0)
+    height = GObject.Property(type=float, default=0.0)
+
+    def __init__(self, name="", width=0.0, height=0.0):
+        super().__init__()
+        self.name = name
+        self.width = width
+        self.height = height
+
+
+def parse_paper_size_line(line):
+    """
+    Parse one line "name, width, height" into a (name, width, height) tuple.
+    Separators: tab, ';', ',' or whitespace (then the last two tokens are the numbers).
+    Return None for empty/comment lines, raise ValueError for invalid lines.
+    """
+    line = line.strip()
+    if not line or line.startswith("#"):
+        return None
+    for sep in ("\t", ";", ","):
+        if sep in line:
+            parts = [p.strip() for p in line.split(sep)]
+            break
+    else:
+        tokens = line.split()
+        parts = [" ".join(tokens[:-2])] + tokens[-2:] if len(tokens) >= 3 else tokens
+    if len(parts) < 3 or not parts[0]:
+        raise ValueError(line)
+    return parts[0], float(parts[1]), float(parts[2])
+
+
+def parse_paper_size_text(text):
+    """Parse many lines. Return (list of tuples, number of invalid lines)."""
+    rows, invalid = [], 0
+    for i, line in enumerate(text.splitlines()):
+        try:
+            row = parse_paper_size_line(line)
+        except ValueError:
+            # silently skip a header line such as "name,width,height"
+            if not (i == 0 and "name" in line.lower()):
+                invalid += 1
+            continue
+        if row is not None:
+            rows.append(row)
+    return rows, invalid
+
+
+class PaperSizesWidget(Gtk.Box):
+    """Editable table of paper sizes (name, width, height)"""
+
+    def __init__(self, sizes):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, **margins(3))
+        self.store = Gio.ListStore(item_type=PaperSize)
+        for name, width, height in sizes:
+            self.store.append(PaperSize(name, width, height))
+        self.selection = Gtk.MultiSelection(model=self.store)
+
+        view = Gtk.ColumnView(model=self.selection)
+        view.set_show_row_separators(True)
+        view.set_show_column_separators(True)
+        col_name = Gtk.ColumnViewColumn(title=_("Name"), factory=self._factory("name", False))
+        col_name.set_expand(True)
+        view.append_column(col_name)
+        col_width = Gtk.ColumnViewColumn(title=_("Width"), factory=self._factory("width", True))
+        col_width.set_fixed_width(140)
+        col_width.set_expand(True)
+        view.append_column(col_width)
+        col_height = Gtk.ColumnViewColumn(title=_("Height"), factory=self._factory("height", True))
+        col_height.set_fixed_width(140)
+        col_height.set_expand(True)
+        view.append_column(col_height)
+
+        scrolled = Gtk.ScrolledWindow(min_content_height=150, vexpand=True)
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_child(view)
+        self.append(scrolled)
+
+        buttons = Gtk.Box(spacing=6)
+        for label, tooltip, handler in [
+            (_("Add"), None, self._on_add),
+            (_("Remove"), _("Remove the selected rows"), self._on_remove),
+            (_("Paste lines"),
+             _("Add rows from the clipboard, one per line: name, width, height"),
+             self._on_paste),
+            (_("Import…"),
+             _("Add rows from a text/CSV file, one per line: name, width, height"),
+             self._on_import),
+        ]:
+            button = Gtk.Button(label=label)
+            if tooltip:
+                button.set_tooltip_text(tooltip)
+            button.connect("clicked", handler)
+            buttons.append(button)
+        self.append(buttons)
+
+        self.status = Gtk.Label(xalign=0)
+        self.status.add_css_class("dim-label")
+        self.append(self.status)
+
+    @staticmethod
+    def _factory(prop, numeric):
+        factory = Gtk.SignalListItemFactory()
+
+        def setup(_factory, item):
+            if numeric:
+                adj = Gtk.Adjustment(lower=0, upper=100000, step_increment=1,
+                                     page_increment=10)
+                widget = Gtk.SpinButton(adjustment=adj, digits=1, numeric=True)
+                widget.set_width_chars(5)
+            else:
+                widget = Gtk.Entry(hexpand=True)
+            item.set_child(widget)
+
+        def bind(_factory, item):
+            widget = item.get_child()
+            widget.binding = item.get_item().bind_property(
+                prop, widget, "value" if numeric else "text",
+                GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+
+        def unbind(_factory, item):
+            widget = item.get_child()
+            if getattr(widget, "binding", None) is not None:
+                widget.binding.unbind()
+                widget.binding = None
+
+        factory.connect("setup", setup)
+        factory.connect("bind", bind)
+        factory.connect("unbind", unbind)
+        return factory
+
+    def add_text(self, text):
+        rows, invalid = parse_paper_size_text(text)
+        self.store.splice(self.store.get_n_items(), 0,
+                          [PaperSize(*row) for row in rows])
+        msg = _("Added {} rows").format(len(rows))
+        if invalid:
+            msg += ", " + _("skipped {} invalid lines").format(invalid)
+        self.status.set_text(msg)
+
+    def _on_add(self, _button):
+        self.store.append(PaperSize(_("New size"), 210, 297))
+
+    def _on_remove(self, _button):
+        for i in reversed(range(self.store.get_n_items())):
+            if self.selection.is_selected(i):
+                self.store.remove(i)
+
+    def _on_paste(self, _button):
+        def done(clipboard, result):
+            try:
+                text = clipboard.read_text_finish(result)
+            except GLib.Error:
+                text = None
+            if text:
+                self.add_text(text)
+            else:
+                self.status.set_text(_("The clipboard contains no text"))
+
+        self.get_clipboard().read_text_async(None, done)
+
+    def _on_import(self, _button):
+        filters = Gio.ListStore(item_type=Gtk.FileFilter)
+        f = Gtk.FileFilter(name=_("Text/CSV files"))
+        for pattern in ("*.csv", "*.txt", "*.tsv"):
+            f.add_pattern(pattern)
+        filters.append(f)
+        f = Gtk.FileFilter(name=_("All files"))
+        f.add_pattern("*")
+        filters.append(f)
+        dialog = Gtk.FileDialog(title=_("Import paper sizes"), filters=filters, modal=True)
+
+        def done(dialog, result):
+            try:
+                gfile = dialog.open_finish(result)
+            except GLib.Error:
+                return  # cancelled
+            ok, data, _etag = gfile.load_contents(None)
+            if ok:
+                self.add_text(data.decode("utf-8", errors="replace"))
+
+        dialog.open(self.get_root(), None, done)
+
+    def get_sizes(self):
+        """Return the table as a list of (name, width, height), empty names dropped."""
+        return [(s.name.strip(), s.width, s.height) for s in self.store if s.name.strip()]
 
 
 class Config(object):
@@ -334,6 +525,16 @@ class Config(object):
         d.destroy()
         return confirmed
 
+    def paper_sizes(self):
+        """Return the user paper sizes as a list of (name, width, height)."""
+        text = self.data.get('preferences', 'paper-sizes', fallback="")
+        return parse_paper_size_text(text)[0]
+
+    def set_paper_sizes(self, sizes):
+        # Stored as a multi-line value, one "name; width; height" per line
+        lines = ["{}; {:g}; {:g}".format(n.replace(";", ","), w, h) for n, w, h in sizes]
+        self.data.set('preferences', 'paper-sizes', "\n".join(lines))
+
     def save(self):
         conffile = Config._config_file(self.domain)
         os.makedirs(os.path.dirname(conffile), exist_ok=True)
@@ -421,12 +622,16 @@ class Config(object):
         grid5, sb_image_ppi, cb_optimize, cb_greyscale = self._image_export_widgets()
         frame5.set_child(grid5)
         box_pack_start(vbox, frame5, False, False, 8)
+        frame6 = Gtk.Frame(label=_("Paper sizes"), **margins(3))
+        paper_sizes = PaperSizesWidget(self.paper_sizes())
+        frame6.set_child(paper_sizes)
+        box_pack_start(vbox, frame6, True, True, 8)
         t = _("For more options see:")
-        frame6 = Gtk.Frame(label=t, **margins(3))
-        frame6.add_css_class("flat")
-        label6 = Gtk.Label(label=self._config_file(self.domain), selectable=True, **margins(3))
-        frame6.set_child(label6)
-        box_pack_start(vbox, frame6, False, False, 8)
+        frame7 = Gtk.Frame(label=t, **margins(3))
+        frame7.add_css_class("flat")
+        label7 = Gtk.Label(label=self._config_file(self.domain), selectable=True, **margins(3))
+        frame7.set_child(label7)
+        box_pack_start(vbox, frame7, False, False, 8)
 
         combo.append('', _("System setting"))
         languages = sorted(LANGUAGE_NAMES.items(), key=lambda item: item[1])
@@ -460,4 +665,5 @@ class Config(object):
             self.set_image_ppi(sb_image_ppi.get_value_as_int())
             self.set_optimize(cb_optimize.get_active())
             self.set_greyscale(cb_greyscale.get_active())
+            self.set_paper_sizes(paper_sizes.get_sizes())
         d.destroy()

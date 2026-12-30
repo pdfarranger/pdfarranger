@@ -668,7 +668,7 @@ class PdfArranger(Gtk.Application):
         model = self.iconview.get_model()
         if len(selection) > 0:
             size = model[selection[-1]][0].size_in_mm()
-        page_size = pageutils.BlankPageDialog(size, self.window).run_get()
+        page_size = pageutils.BlankPageDialog(size, self.config, self.window).run_get()
         if page_size is not None:
             adder = PageAdder(self)
             if len(selection) > 0:
@@ -3281,7 +3281,7 @@ class PdfArranger(Gtk.Application):
     def page_size_dialog(self, _action, _parameter, _unknown):
         """Opens a dialog box to define page size."""
         selection = self.iconview.get_selected_items()
-        diag = pageutils.ScaleDialog(self.iconview.get_model(), selection, self.window)
+        diag = pageutils.ScaleDialog(self.iconview.get_model(), selection, self.config, self.window)
         result = diag.run_get()
         if result is None:
             return
