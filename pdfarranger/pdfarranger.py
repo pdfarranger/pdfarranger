@@ -1571,6 +1571,11 @@ class PdfArranger(Gtk.Application):
     def choose_export_pdf_name(self, exportmode):
         """Handles choosing a name for exporting """
         title = _('Save As…') if exportmode == 'ALL_TO_SINGLE' else _('Export…')
+        if exportmode in [
+            'SELECTED_TO_PNG', 'SELECTED_TO_JPG', 'SELECTED_TO_PDF_PNG', 'SELECTED_TO_PDF_JPG'
+            ]:
+            if not self.config.image_export_dialog(self.window):
+                return
 
         chooser = Gtk.FileChooserNative.new(title=title,
                                         parent=self.window,

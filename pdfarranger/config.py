@@ -287,6 +287,53 @@ class Config(object):
     def set_greyscale(self, greyscale):
         self.data.set('image-export', 'greyscale', str(greyscale))
 
+    def _image_export_widgets(self):
+        """Build the Image Export option widgets.
+
+        :return: A tuple (grid, ppi_spin_button, optimize_check_button,
+                 greyscale_check_button)
+        """
+        grid = Gtk.Grid(row_spacing=6, column_spacing=12, **margins(3))
+        label = Gtk.Label(label=_("Pixels/inch:"))
+        grid.attach(label, 0, 1, 1, 1)
+        sb_image_ppi = Gtk.SpinButton.new_with_range(1, 1200, 1)
+        sb_image_ppi.props.width_chars = 8
+        sb_image_ppi.set_value(self.image_ppi())
+        grid.attach(sb_image_ppi, 1, 1, 1, 1)
+        cb_optimize = Gtk.CheckButton(label=_("Optimize"))
+        cb_optimize.set_active(self.optimize())
+        grid.attach(cb_optimize, 0, 2, 1, 1)
+        cb_greyscale = Gtk.CheckButton(label=_("Greyscale"))
+        cb_greyscale.set_active(self.greyscale())
+        grid.attach(cb_greyscale, 1, 2, 1, 1)
+        return grid, sb_image_ppi, cb_optimize, cb_greyscale
+
+    def image_export_dialog(self, parent):
+        """Ask for the image export options and store them in the configuration.
+
+        :return: True if the user confirmed the dialog, False otherwise.
+        """
+        d = Gtk.Dialog(title=_("Image Export"),
+                       transient_for=parent,
+                       modal=True,
+                       )
+        d.add_buttons(
+            _("_Cancel"), Gtk.ResponseType.CANCEL,
+            _("_OK"), Gtk.ResponseType.OK,
+        )
+        d.set_resizable(False)
+        vbox = d.get_content_area()
+        grid, sb_image_ppi, cb_optimize, cb_greyscale = self._image_export_widgets()
+        box_pack_start(vbox, grid, False, False, 8)
+        result = dialog_run(d)
+        confirmed = result == Gtk.ResponseType.OK
+        if confirmed:
+            self.set_image_ppi(sb_image_ppi.get_value_as_int())
+            self.set_optimize(cb_optimize.get_active())
+            self.set_greyscale(cb_greyscale.get_active())
+        d.destroy()
+        return confirmed
+
     def save(self):
         conffile = Config._config_file(self.domain)
         os.makedirs(os.path.dirname(conffile), exist_ok=True)
@@ -371,19 +418,7 @@ class Config(object):
             # prevent CodeQL false positive "uninitialized local variable"
             cb_retain = None
         frame5 = Gtk.Frame(label=_("Image Export"), **margins(3))
-        grid5 = Gtk.Grid(row_spacing=6, column_spacing=12, **margins(3))
-        label5 = Gtk.Label(label=_("Pixels/inch:"))
-        grid5.attach(label5, 0, 1, 1, 1)
-        sb_image_ppi = Gtk.SpinButton.new_with_range(1, 1200, 1)
-        sb_image_ppi.props.width_chars = 8
-        sb_image_ppi.set_value(self.image_ppi())
-        grid5.attach(sb_image_ppi, 1, 1, 1, 1)
-        cb_optimize = Gtk.CheckButton(label=_("Optimize"))
-        cb_optimize.set_active(self.optimize())
-        grid5.attach(cb_optimize, 0, 2, 1, 1)
-        cb_greyscale = Gtk.CheckButton(label=_("Greyscale"))
-        cb_greyscale.set_active(self.greyscale())
-        grid5.attach(cb_greyscale, 1, 2, 1, 1)
+        grid5, sb_image_ppi, cb_optimize, cb_greyscale = self._image_export_widgets()
         frame5.set_child(grid5)
         box_pack_start(vbox, frame5, False, False, 8)
         t = _("For more options see:")
