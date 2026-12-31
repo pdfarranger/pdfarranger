@@ -678,6 +678,17 @@ class TestBatch03(PdfArrangerTest):
             b'  /BBox [', b'    0\n', b"    0\n", b'    612\n', b'    792\n',
             b'0 1 0 rg 530 180 m 70 180 l 300 580 l h 530 180 m B'))
 
+    def test_09b_grouped_export(self):
+        self._mainmenu(["Export", "Export All Pages to Individual Files…"])
+        chooser = self._app().child(cls="GtkFileChooserDialog")
+        size = chooser.child(roleName="spin-button")
+        size.click()
+        size.text = "2"
+        self._save_as_chooser("grouped.pdf")
+        with pikepdf.open(os.path.join(self.__class__.tmp, "grouped.pdf")) as pdf:
+            self.assertEqual(len(pdf.pages), 2)
+        self.assertFalse(os.path.exists(os.path.join(self.__class__.tmp, "grouped-002.pdf")))
+
     def test_10_about(self):
         self._mainmenu("About")
         dialog = self._app().child(cls="GtkAboutDialog")

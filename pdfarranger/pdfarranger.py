@@ -1568,15 +1568,39 @@ class PdfArranger(Gtk.Application):
             f = shortname + "-002" + ext
         return f
 
+    def _export_chooser(self, title, page_count):
+        """Only multi-file PDF exports need a page group size."""
+        if page_count <= 1:
+            chooser = Gtk.FileChooserNative.new(title=title, parent=self.window,
+                                                action=Gtk.FileChooserAction.SAVE,
+                                                accept_label=_("_Save"), cancel_label=_("_Cancel"))
+            return chooser, None
+
+        # Native file pickers and portals do not all support extra widgets.
+        chooser = Gtk.FileChooserDialog(title=title, transient_for=self.window, modal=True,
+                                        action=Gtk.FileChooserAction.SAVE)
+        chooser.add_buttons(_("_Cancel"), Gtk.ResponseType.CANCEL, _("_Save"), Gtk.ResponseType.ACCEPT)
+        chooser.set_default_response(Gtk.ResponseType.ACCEPT)
+        group_size = Gtk.SpinButton.new_with_range(1, page_count, 1)
+        group_size.set_activates_default(True)
+        label = Gtk.Label.new_with_mnemonic(_("_Pages per file"))
+        label.set_mnemonic_widget(group_size)
+        box = Gtk.Box(spacing=6, margin_start=12, margin_end=12, margin_bottom=6)
+        box.append(label)
+        box.append(group_size)
+        chooser.get_content_area().append(box)
+        return chooser, group_size
+
     def choose_export_pdf_name(self, exportmode):
         """Handles choosing a name for exporting """
         title = _('Save As…') if exportmode == 'ALL_TO_SINGLE' else _('Export…')
 
-        chooser = Gtk.FileChooserNative.new(title=title,
-                                        parent=self.window,
-                                        action=Gtk.FileChooserAction.SAVE,
-                                        accept_label=_("_Save"),
-                                        cancel_label=_("_Cancel"))
+        page_count = 0
+        if exportmode == 'ALL_TO_MULTIPLE':
+            page_count = len(self.model)
+        elif exportmode == 'SELECTED_TO_MULTIPLE':
+            page_count = len(self.iconview.get_selected_items())
+        chooser, group_size = self._export_chooser(title, page_count)
         if len(self.pdfqueue) > 0:
             f = self.save_file or self.pdfqueue[0].filename
             f_dir, basename = os.path.split(f)
@@ -1610,9 +1634,14 @@ class PdfArranger(Gtk.Application):
             chooser.add_filter(f)
 
         response = dialog_run(chooser)
-        file_out = chooser.get_file().get_path() if chooser.get_file() else None
+        selected = chooser.get_file()
+        file_out = selected.get_path() if selected else None
+        pages_per_file = None
+        if group_size is not None and response == Gtk.ResponseType.ACCEPT:
+            group_size.update()
+            pages_per_file = group_size.get_value_as_int()
         chooser.destroy()
-        if response == Gtk.ResponseType.ACCEPT:
+        if response == Gtk.ResponseType.ACCEPT and file_out:
             root, ext = os.path.splitext(file_out)
             if exportmode == 'SELECTED_TO_PNG' and ext.lower() != '.png':
                 file_out += '.png'
@@ -1621,20 +1650,19 @@ class PdfArranger(Gtk.Application):
             elif exportmode not in ['SELECTED_TO_PNG', 'SELECTED_TO_JPG'] and ext.lower() != '.pdf':
                 file_out += '.pdf'
             files_out = [file_out]
-            if exportmode in [
-                'ALL_TO_MULTIPLE', 'SELECTED_TO_MULTIPLE', 'SELECTED_TO_PNG', 'SELECTED_TO_JPG'
-                ]:
-                s = self.iconview.get_selected_items()
-                len_files = len(self.model) if exportmode == 'ALL_TO_MULTIPLE' else len(s)
-                for i in range(1, len_files):
-                    files_out.append(self.get_cnt_filename(files_out[-1], need_cnt=True))
-                    if os.path.exists(files_out[i]):
-                        msg = (_('A file named "%s" already exists. Do you want to replace it?')
-                               % os.path.split(files_out[i])[1])
-                        replace = self.confirm_dialog(msg, _("Replace"))
-                        if not replace:
-                            return
-            self.save(exportmode, files_out)
+            count = 1
+            if pages_per_file is not None:
+                count = exporter.output_file_count(page_count, pages_per_file)
+            elif exportmode in ['SELECTED_TO_PNG', 'SELECTED_TO_JPG']:
+                count = len(self.iconview.get_selected_items())
+            for i in range(1, count):
+                files_out.append(self.get_cnt_filename(files_out[-1], need_cnt=True))
+                if os.path.exists(files_out[i]):
+                    msg = (_('A file named "%s" already exists. Do you want to replace it?')
+                           % os.path.split(files_out[i])[1])
+                    if not self.confirm_dialog(msg, _("Replace")):
+                        return
+            self.save(exportmode, files_out, pages_per_file)
         else:
             self.post_action = None
 
@@ -1733,7 +1761,7 @@ class PdfArranger(Gtk.Application):
     def on_action_save_as(self, _action, _param, _unknown):
         self.choose_export_pdf_name('ALL_TO_SINGLE')
 
-    def save(self, exportmode, files_out):
+    def save(self, exportmode, files_out, pages_per_file=None):
         """Saves to the specified file."""
         if exportmode in ['ALL_TO_SINGLE', 'ALL_TO_MULTIPLE']:
             pages = [row[0].duplicate(incl_thumbnail=False) for row in self.model]
@@ -1759,7 +1787,7 @@ class PdfArranger(Gtk.Application):
             self.export_process = ImageExporter(*args, self.pdfqueue, exportmode, export_msg, export_password=self.password)
         else:
             args = *args, self.quit_flag
-            kwargs = dict(export_msg=export_msg, output_password=self.password)
+            kwargs = dict(export_msg=export_msg, output_password=self.password, pages_per_file=pages_per_file)
             self.export_process = multiprocessing.Process(target=exporter.export_process,
                                                           args=args, kwargs=kwargs)
         self.export_process.start()
