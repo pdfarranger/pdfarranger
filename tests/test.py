@@ -1499,3 +1499,210 @@ class TestBatch18(PdfArrangerTest):
 
     def test_09_quit(self):
         self._quit_without_saving()
+
+
+class TestBatch19(PdfArrangerTest):
+    """Test the custom paper sizes of the preferences dialog"""
+
+    # Every row expected in config.ini at the end of the batch, in table order
+    expected_sizes = [
+        ("Custom", 210.0, 297.0),         # test_02: added and renamed
+        ("Business card", 85.0, 55.0),    # test_03: tests/paper_sizes.txt
+        ("Postcard", 148.0, 105.0),
+        ("Banner", 1000.0, 300.0),
+        ("A4", 210.0, 297.0),             # test_04: tests/paper_sizes.csv
+        ("Letter", 215.9, 279.4),
+        ("Legal", 215.9, 355.6),
+    ]
+
+    def _open_paper_sizes(self):
+        """Open the preferences dialog, return (dialog, paper sizes frame)"""
+        self._mainmenu("Preferences")
+        dialog = self._app().child(roleName="dialog")
+        return dialog, dialog.child(name="Paper sizes")
+
+    def _close_dialog(self, dialog, button="OK"):
+        dialog.child(name=button).click()
+        self._wait_cond(lambda: dialog.dead)
+
+    def _name_entries(self, panel):
+        return self._find_by_role("text-box", panel)
+
+    def _import_paper_sizes(self, panel, filename):
+        """Import a file using the "Import…" button of the paper sizes frame"""
+        panel.button("Import…").click()
+        filechooser = self._app().child(cls="GtkFileChooserDialog")
+        filechooser.keyCombo("<ctrl>L")
+        # Typing would be disturbed by the asynchronous auto-completion of GTK 4
+        location = [n for n in filechooser.findChildren(roleName="text-box") if n.focused][0]
+        location.text = os.path.abspath(filename)
+        ob = filechooser.button("Open")
+        self._wait_cond(lambda: ob.sensitive)
+        location.keyCombo("enter")
+        self._wait_cond(lambda: filechooser.dead)
+
+    # In the paper size combo box of the page size and blank page dialogs the user
+    # paper sizes are listed after the built-in ones, in the order of expected_sizes.
+    # "End" selects the last one (Legal), then each "Up" goes one row back:
+    # Up x1 = Letter, x2 = A4, x3 = Banner, x4 = Postcard, x5 = Business card
+    def _choose_paper(self, combo, steps_up):
+        """Select a paper size in a combo box with the keyboard"""
+        combo.grabFocus()
+        combo.keyCombo("End")
+        for __ in range(steps_up):
+            combo.keyCombo("Up")
+
+    def _size_entries(self, dialog):
+        """Return the (width, height) shown by the visible spin buttons, in mm"""
+        spins = self._find_by_role("spin-button", dialog, show_only=True)
+        return float(spins[0].text), float(spins[1].text)
+
+    def _wait_size_entries(self, dialog, size):
+        self._wait_cond(lambda: self._size_entries(dialog) == size)
+
+    def _paste_name(self, panel, entry, text):
+        """Copy text from a name entry then click on the "Paste lines" button"""
+        entry.text = text
+        entry.keyCombo("<ctrl>a")
+        entry.keyCombo("<ctrl>c")
+        panel.button("Paste lines").click()
+
+    def test_01_import_pdf(self):
+        self._start(["tests/test.pdf", "tests/test.pdf"])
+        self._wait_cond(lambda: len(self._icons()) == 4)
+
+    def test_02_add_custom_paper_size_preference(self):
+        """Add a row with the "Add" button and rename it"""
+        dialog, panel = self._open_paper_sizes()
+        self.assertEqual(len(self._name_entries(panel)), 0)
+        panel.button("Add").click()
+        self._wait_cond(lambda: len(self._name_entries(panel)) == 1)
+        entry = self._name_entries(panel)[0]
+        self.assertEqual(entry.text, "New size")
+        entry.text = "Custom"
+        self._wait_cond(lambda: entry.text == "Custom")
+        self._close_dialog(dialog)
+
+    def test_03_paste_lines(self):
+        """Add rows from the clipboard"""
+        dialog, panel = self._open_paper_sizes()
+        # The clipboard may contain text copied before the tests
+        self._app().request("clear_clipboard")
+        panel.button("Paste lines").click()
+        panel.child(name="The clipboard contains no text")
+        self.assertEqual(len(self._name_entries(panel)), 1)
+        entry = self._name_entries(panel)[0]
+        # A line without width and height is invalid
+        self._paste_name(panel, entry, "Incomplete")
+        panel.child(name="Added 0 rows, skipped 1 invalid lines")
+        self._paste_name(panel, entry, "Pasted; 100; 200")
+        panel.child(name="Added 1 rows")
+        self._wait_cond(lambda: len(self._name_entries(panel)) == 2)
+        entry.text = "Custom"
+        self._close_dialog(dialog)
+
+    def test_04_remove(self):
+        """Remove the row pasted in test_03, the other one is kept"""
+        dialog, panel = self._open_paper_sizes()
+        self._wait_cond(lambda: len(self._name_entries(panel)) == 2)
+        names = [e.text for e in self._name_entries(panel)]
+        self.assertEqual(names, ["Custom", "Pasted"])
+        entry = self._name_entries(panel)[-1]
+        # Click on the border of the cell to select the row, not in the entry
+        x, y = entry.position
+        rawinput.click(x - 4, y + entry.size[1] / 2)
+        panel.button("Remove").click()
+        self._wait_cond(lambda: len(self._name_entries(panel)) == 1)
+        self.assertEqual(self._name_entries(panel)[0].text, "Custom")
+        self._close_dialog(dialog)
+
+    def test_05_import_txt(self):
+        """Import whitespace / tab separated lines, invalid lines are skipped"""
+        dialog, panel = self._open_paper_sizes()
+        # The row added in test_02 is still there
+        self._wait_cond(lambda: len(self._name_entries(panel)) == 1)
+        self._import_paper_sizes(panel, "tests/test_paper_sizes.txt")
+        # 1 comment line ignored, 1 invalid line skipped
+        panel.child(name="Added 3 rows, skipped 1 invalid lines")
+        self._wait_cond(lambda: len(self._name_entries(panel)) == 4)
+        names = [e.text for e in self._name_entries(panel)]
+        self.assertEqual(names, ["Custom", "Business card", "Postcard", "Banner"])
+        self._close_dialog(dialog)
+
+    def test_06_import_csv(self):
+        """Import comma / semicolon separated lines with a header line"""
+        dialog, panel = self._open_paper_sizes()
+        self._import_paper_sizes(panel, "tests/test_paper_sizes.csv")
+        # The header line is ignored silently, "A3,297,abc" is invalid
+        panel.child(name="Added 3 rows, skipped 1 invalid lines")
+        self._wait_cond(lambda: len(self._name_entries(panel)) == 7)
+        names = [e.text for e in self._name_entries(panel)]
+        self.assertEqual(names, ["Custom", "Business card", "Postcard", "Banner", "A4", "Letter", "Legal"])
+        self._close_dialog(dialog)
+
+    def test_07_cancel(self):
+        """Rows added in a cancelled dialog are not kept"""
+        dialog, panel = self._open_paper_sizes()
+        panel.button("Add").click()
+        self._close_dialog(dialog, "Cancel")
+        dialog, panel = self._open_paper_sizes()
+        names = [e.text for e in self._name_entries(panel)]
+        self.assertNotIn("New size", names)
+        self._close_dialog(dialog, "Cancel")
+
+    def test_08_cancel_import(self):
+        """Cancelling the file chooser does not change the table"""
+        dialog, panel = self._open_paper_sizes()
+        panel.button("Import…").click()
+        filechooser = self._app().child(cls="GtkFileChooserDialog")
+        filechooser.button("Cancel").click()
+        self._wait_cond(lambda: filechooser.dead)
+        names = [e.text for e in self._name_entries(panel)]
+        self.assertEqual(names, [s[0] for s in self.expected_sizes])
+        self._close_dialog(dialog, "Cancel")
+
+    def test_09_page_size_dialog(self):
+        """The user paper sizes are listed in the page size dialog"""
+        self._icons()[0].click()
+        self._assert_selected("1", 1)
+        self._assert_page_size(215.9, 279.4)
+        app = self._app()
+        app.keyCombo("S")
+        dialog = app.child(roleName="dialog")
+        # "Fit to paper" is selected by default: the paper size combo box, then the fit mode one
+        paper_combo, fit_combo = self._find_by_role("combo-box", dialog, show_only=True)[:2]
+        self._choose_paper(paper_combo, 3)
+        # Banner is 1000 x 300 mm, shown in portrait like the selected page
+        self._wait_size_entries(dialog, (300.0, 1000.0))
+        self._choose_paper(paper_combo, 4)
+        self._wait_size_entries(dialog, (105.0, 148.0))  # Postcard
+        # "Crop & Add margins" (the last mode) gives exactly the paper size
+        fit_combo.grabFocus()
+        fit_combo.keyCombo("End")
+        dialog.child(name="OK").click()
+        self._wait_cond(lambda: dialog.dead)
+        self._assert_page_size(105.0, 148.0, 0)
+
+    def test_10_insert_blank_page(self):
+        """The user paper sizes are listed in the insert blank page dialog"""
+        self._icons()[0].click()
+        self._assert_selected("1", 1)
+        self._popupmenu(0, ["Insert Blank Page…"])
+        dialog = self._app().child(roleName="dialog")
+        paper_combo = self._find_by_role("combo-box", dialog, show_only=True)[0]
+        self._choose_paper(paper_combo, 5)
+        self._wait_size_entries(dialog, (55.0, 85.0))  # Business card
+        dialog.child(name="OK").click()
+        self._wait_cond(lambda: len(self._icons()) == 5)
+        # The blank page is inserted after the selected page
+        self._assert_page_size(55.0, 85.0, 1)
+
+    def test_11_quit(self):
+        """Paper sizes are written to config.ini"""
+        self._quit_without_saving()
+        value = self._config()["preferences"]["paper-sizes"]
+        sizes = []
+        for line in value.strip().splitlines():
+            name, width, height = (x.strip() for x in line.split(";"))
+            sizes.append((name, float(width), float(height)))
+        self.assertEqual(sizes, self.expected_sizes)

@@ -1,0 +1,6 @@
+# Custom paper sizes: name width height (mm)
+Business card 85 55
+Postcard	148	105
+
+Banner 1000 300
+not valid line

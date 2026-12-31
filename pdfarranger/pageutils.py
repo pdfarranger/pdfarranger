@@ -136,7 +136,7 @@ class _RelativeScalingWidget(Gtk.Box):
 
 
 class PaperSizeWidget(Gtk.Grid):
-    def __init__(self, size, margin=16):
+    def __init__(self, size, config, margin=16):
         super().__init__(row_spacing=8, column_spacing=8, row_homogeneous=True,
                          **margins(margin))
 
@@ -146,6 +146,8 @@ class PaperSizeWidget(Gtk.Grid):
         self.papers = [Gtk.PaperSize.new_custom('Custom', _("Custom"), 0, 0, Gtk.Unit.MM)]
         paper_list = ['iso_a0', 'iso_a1', 'iso_a2', 'iso_a3', 'iso_a4', 'iso_a5', 'na_letter', 'na_legal', 'na_ledger']
         self.papers += [Gtk.PaperSize.new(p) for p in paper_list]
+        # Add custom paper sizes from config.ini
+        self.papers += [Gtk.PaperSize.new_custom(name, name, width, height, Gtk.Unit.MM) for name, width, height in config.paper_sizes()]
         for p in self.papers:
             p.size = [round(p.get_width(Gtk.Unit.MM), 5), round(p.get_height(Gtk.Unit.MM), 5)]
             self.combo.append(None, p.get_display_name())
@@ -354,11 +356,11 @@ class BaseDialog(Gtk.Dialog):
 class ScaleDialog(BaseDialog):
     """ A dialog box to define page size or scale factor """
 
-    def __init__(self, model, selection, window):
+    def __init__(self, model, selection, config, window):
         super().__init__(title=_("Page size"), parent=window)
         self.set_resizable(False)
         page = model.get_value(model.get_iter(selection[-1]), 0)
-        paper_widget = PaperSizeWidget(page.size_in_mm(), margin=1)
+        paper_widget = PaperSizeWidget(page.size_in_mm(), config, margin=1,)
         paper_widget.attach(Gtk.Label(label=_("Fit mode"), halign=Gtk.Align.START), 1, 5, 1, 1)
         self.combo = Gtk.ComboBoxText()
         self.combo.append('SCALE', _("Scale"))
@@ -446,10 +448,10 @@ def white_borders(model, selection, pdfqueue):
 
 
 class BlankPageDialog(BaseDialog):
-    def __init__(self, size, window):
+    def __init__(self, size, config, window):
         super().__init__(title=_("Insert Blank Page"), parent=window)
         self.set_resizable(False)
-        self.paper_widget = PaperSizeWidget(size)
+        self.paper_widget = PaperSizeWidget(size, config)
         box_pack_start(self.get_content_area(), self.paper_widget, True, True, 0)
 
     def run_get(self):
@@ -680,6 +682,10 @@ class DrawingAreaWidget(Gtk.Box):
         self.padding = 25  # Around thumbnail
         self.click_pos = 0, 0
         self.click_val = [0] * 4
+        self.x_po_rel_thmb = 0
+        self.y_po_rel_thmb = 0
+        self.x_po_rel_sw = 0
+        self.y_po_rel_sw = 0
         self.cursor_name = 'default'
         self.rendering_thread = None
         self.render_id = None
