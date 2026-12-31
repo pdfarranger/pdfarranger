@@ -35,7 +35,7 @@ Recommends:     python3-img2pdf >= 0.3.4
 
 # These seem to be included in the default desktop install
 Requires:       python3-gobject
-Requires:       gtk3
+Requires:       gtk4
 Requires:       python3-cairo
 Requires:       poppler-glib
 

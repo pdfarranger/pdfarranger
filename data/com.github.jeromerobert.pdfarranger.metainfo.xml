@@ -228,11 +228,11 @@ See file COPYING or go to <http://www.gnu.org/licenses/> for full license detail
     </p>
 
     <p xml:lang="zh-tw">
-      PDF Arranger 是一個用 python-gtk 寫的小程式，讓使用者能透過直覺的互動式圖形介面，
-      合併、分割 PDF 文件並裁切及重新排列頁面。
+      PDF Arranger 是一個小型應用程式，讓使用者能透過直覺的互動式圖形介面，合併或分割 PDF
+      文件，以及旋轉、裁切和重新排列頁面。
     </p>
     <p xml:lang="zh-tw">
-      它是 pikepdf 的前端之一。
+      它是 pikepdf 的前端程式。
     </p>
   </description>
   <developer id="pdfarranger.org">

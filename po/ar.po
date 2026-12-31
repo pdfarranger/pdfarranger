@@ -44,11 +44,11 @@ msgstr "% o من العرض"
 #: pdfarranger/pdfarranger.py:2764
 #, python-format
 msgid "%s is a tool for rearranging and modifying PDF files."
-msgstr ""
+msgstr "%s أداة لإعادة ترتيب ملفات PDF وتعديلها."
 
 #: pdfarranger/config.py:262
 msgid "(Libhandy missing)"
-msgstr ""
+msgstr "(Libhandy غير موجودة)"
 
 #: pdfarranger/config.py:254
 msgid "(Requires restart)"
@@ -187,7 +187,7 @@ msgstr "عرض صف متساوٍ"
 
 #: pdfarranger/pdfarranger.py:1792
 msgid "Exploding into images…"
-msgstr ""
+msgstr "جارٍ التقسيم إلى صور…"
 
 #: data/menu.ui:60 data/menu.ui:470
 msgid "Export Selection to _Individual Files…"
@@ -260,19 +260,19 @@ msgstr "تقسيم أفقي"
 
 #: pdfarranger/pageutils.py:452
 msgid "Horizontal offset"
-msgstr ""
+msgstr "الإزاحة الأفقية"
 
 #: pdfarranger/core.py:560
 msgid "Image files are only supported with img2pdf"
-msgstr ""
+msgstr "ملفات الصور مدعومة فقط مع img2pdf"
 
 #: pdfarranger/core.py:566
 msgid "Image format is not supported by img2pdf"
-msgstr ""
+msgstr "تنسيق الصورة غير مدعوم في img2pdf"
 
 #: pdfarranger/pdfarranger.py:1789
 msgid "Img2pdf missing."
-msgstr ""
+msgstr "img2pdf غير موجودة."
 
 #: data/pdfarranger.ui:58
 msgid "Import"
@@ -369,7 +369,7 @@ msgstr "يمكن الحفاظ على المخططات والروابط في حا
 
 #: pdfarranger/pageutils.py:899
 msgid "Overlay"
-msgstr ""
+msgstr "تراكب فوق الصفحة"
 
 #: pdfarranger/pdfarranger.py:281
 msgid ""
@@ -392,7 +392,7 @@ msgstr "ملف PDF"
 
 #: pdfarranger/exporter.py:599
 msgid "Page Handling"
-msgstr ""
+msgstr "التعامل مع الصفحات"
 
 #: pdfarranger/pageutils.py:394
 msgid "Page Order"
@@ -456,15 +456,15 @@ msgstr "التفضيلات"
 
 #: pdfarranger/pdfarranger.py:292
 msgid "Print the version of PDF Arranger and exit"
-msgstr ""
+msgstr "اطبع إصدار PDF Arranger واخرج"
 
 #: pdfarranger/config.py:267
 msgid "Printing"
-msgstr ""
+msgstr "الطباعة"
 
 #: pdfarranger/exporter.py:579
 msgid "Printing…"
-msgstr ""
+msgstr "جارٍ الطباعة…"
 
 #: pdfarranger/metadata.py:46
 msgid "Producer"
@@ -484,11 +484,11 @@ msgstr "نسبي"
 
 #: pdfarranger/exporter.py:617
 msgid "Rendering Preview…"
-msgstr ""
+msgstr "جارٍ عرض المعاينة…"
 
 #: pdfarranger/pdfarranger.py:746
 msgid "Rendering…"
-msgstr ""
+msgstr "جارٍ العرض…"
 
 #: pdfarranger/pdfarranger.py:1146
 msgid "Replace"
@@ -556,11 +556,11 @@ msgstr "هل تريد حفظ التغييرات التي أجريتها على \
 
 #: pdfarranger/pdfarranger.py:1257
 msgid "Saving produced some warnings"
-msgstr ""
+msgstr "نتجت عن الحفظ بعض التحذيرات"
 
 #: pdfarranger/pdfarranger.py:1296
 msgid "Saving…"
-msgstr ""
+msgstr "جارٍ الحفظ…"
 
 #: pdfarranger/pageutils.py:121
 msgid "Scale factor"
@@ -609,15 +609,15 @@ msgstr "إعدادات النظام"
 #: pdfarranger/core.py:447
 msgid ""
 "The document “{}” is locked and requires a password before it can be opened."
-msgstr ""
+msgstr "المستند «{}» مقفل ويتطلب كلمة سر قبل فتحه."
 
 #: pdfarranger/pdfarranger.py:1765
 msgid "The page has several images. Use \"Explode into Images\" first.\""
-msgstr ""
+msgstr "تحتوي الصفحة على عدة صور. استخدم «ولد من الصور» أولًا."
 
 #: pdfarranger/core.py:446
 msgid "The password will be remembered until you close PDF Arranger."
-msgstr ""
+msgstr "ستُحفظ كلمة السر إلى أن تغلق PDF Arranger."
 
 #: pdfarranger/config.py:260
 msgid "Theme"
@@ -637,7 +637,7 @@ msgstr "من الأعلى إلى الأسفل"
 
 #: pdfarranger/pageutils.py:899
 msgid "Underlay"
-msgstr ""
+msgstr "تراكب تحت الصفحة"
 
 #: pdfarranger/core.py:544 pdfarranger/pdfarranger.py:1502
 msgid "Unknown file format"
@@ -661,7 +661,7 @@ msgstr "تقسيم رأسي"
 
 #: pdfarranger/pageutils.py:454
 msgid "Vertical offset"
-msgstr ""
+msgstr "الإزاحة العمودية"
 
 #: pdfarranger/pageutils.py:247 pdfarranger/pageutils.py:251
 #: pdfarranger/pageutils.py:333

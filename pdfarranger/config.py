@@ -25,6 +25,7 @@ from gi.repository import Gdk
 from gi.repository import Gtk
 
 from .exporter import PrintSettingsWidget
+from .core import dialog_run, margins, box_pack_start
 
 _ = gettext.gettext
 
@@ -177,7 +178,7 @@ class Config(object):
                 a[k] = v
         self.remove_old_accelerators(a)
         self.popup_menu_accels = [
-            Gtk.accelerator_parse(x) for x in a["context-menu"].split()
+            Gtk.accelerator_parse(x)[1:] for x in a["context-menu"].split()
         ]
         self.has_pikepdf8 = version.parse(pikepdf.__version__) >= version.Version("8.0")
 
@@ -197,10 +198,15 @@ class Config(object):
     def save_window_geometry(self):
         return self.data.getboolean('preferences', 'save-window-geometry', fallback=True)
 
-    def window_size(self):
-        ds = Gdk.Screen.get_default()
-        return self.data.getint('window', 'width', fallback=int(min(700, ds.get_width() / 2))), \
-            self.data.getint('window', 'height', fallback=int(min(600, ds.get_height() - 50)))
+    def window_size(self, display):
+        monitors = display.get_monitors()
+        if monitors.get_n_items() > 0:
+            ds = monitors.get_item(0).get_geometry()
+        else:
+            ds = Gdk.Rectangle()
+            ds.width, ds.height = 1400, 650
+        return self.data.getint('window', 'width', fallback=int(min(700, ds.width / 2))), \
+            self.data.getint('window', 'height', fallback=int(min(600, ds.height - 50)))
 
     def set_window_size(self, size):
         self.data.set('window', 'width', str(size[0]))
@@ -317,55 +323,56 @@ class Config(object):
             if k != "enable_custom"
         ]
 
-    def preferences_dialog(self, parent, handy_available):
+    def preferences_dialog(self, parent, adw_available):
         """A dialog for some application preferences."""
         d = Gtk.Dialog(title=_("Preferences"),
-                       parent=parent,
-                       flags=Gtk.DialogFlags.MODAL,
-                       buttons=(
-                           _("_Cancel"), Gtk.ResponseType.CANCEL,
-                           _("_OK"), Gtk.ResponseType.OK,
-                        ),
+                       transient_for=parent,
+                       modal=True,
                        )
+        d.add_buttons(
+            _("_Cancel"), Gtk.ResponseType.CANCEL,
+            _("_OK"), Gtk.ResponseType.OK,
+        )
         d.set_resizable(False)
-        hbox = Gtk.Box(spacing=6, margin=3)
-        frame = Gtk.Frame(label=_("Language"), margin=3)
-        combo = Gtk.ComboBoxText(margin=3)
-        label = Gtk.Label(_("(Requires restart)"))
-        hbox.pack_start(combo, False, False, 8)
-        hbox.pack_start(label, False, False, 8)
-        frame.add(hbox)
-        d.vbox.pack_start(frame, False, False, 8)
-        hbox2 = Gtk.Box(spacing=6, margin=3)
-        frame2 = Gtk.Frame(label=_("Theme"), margin=3)
-        combo2 = Gtk.ComboBoxText(margin=3)
-        label2 = Gtk.Label("" if handy_available else _("(Libhandy missing)"))
-        hbox2.pack_start(combo2, False, False, 8)
-        hbox2.pack_start(label2, False, False, 8)
-        frame2.add(hbox2)
-        d.vbox.pack_start(frame2, False, False, 8)
-        frame3 = Gtk.Frame(label=_("Printing"), margin=3)
+        vbox = d.get_content_area()
+        hbox = Gtk.Box(spacing=6, **margins(3))
+        frame = Gtk.Frame(label=_("Language"), **margins(3))
+        combo = Gtk.ComboBoxText(**margins(3))
+        label = Gtk.Label(label=_("(Requires restart)"))
+        box_pack_start(hbox, combo, False, False, 8)
+        box_pack_start(hbox, label, False, False, 8)
+        frame.set_child(hbox)
+        box_pack_start(vbox, frame, False, False, 8)
+        hbox2 = Gtk.Box(spacing=6, **margins(3))
+        frame2 = Gtk.Frame(label=_("Theme"), **margins(3))
+        combo2 = Gtk.ComboBoxText(**margins(3))
+        label2 = Gtk.Label(label="" if adw_available else _("(Libadwaita missing)"))
+        box_pack_start(hbox2, combo2, False, False, 8)
+        box_pack_start(hbox2, label2, False, False, 8)
+        frame2.set_child(hbox2)
+        box_pack_start(vbox, frame2, False, False, 8)
+        frame3 = Gtk.Frame(label=_("Printing"), **margins(3))
         psettings = PrintSettingsWidget(self.scale_mode(), self.auto_rotate())
-        frame3.add(psettings)
-        d.vbox.pack_start(frame3, False, False, 8)
+        frame3.set_child(psettings)
+        box_pack_start(vbox, frame3, False, False, 8)
         if self.has_pikepdf8:
-            frame4 = Gtk.Frame(label=_("Saving/exporting to single file"), margin=3)
+            frame4 = Gtk.Frame(label=_("Saving/exporting to single file"), **margins(3))
             cb_retain = Gtk.CheckButton(
                 label=_("Preserve document information from the first file opened"),
-                margin=3)
+                **margins(3))
             cb_retain.set_tooltip_text("\n".join([
                 _("When checked: use document properties from the first file opened."),
                 _("When unchecked: merge bookmarks from all documents.")
             ]))
             cb_retain.set_active(not self.start_with_empty())
-            frame4.add(cb_retain)
-            d.vbox.pack_start(frame4, False, False, 8)
+            frame4.set_child(cb_retain)
+            box_pack_start(vbox, frame4, False, False, 8)
         else:
             # prevent CodeQL false positive "uninitialized local variable"
             cb_retain = None
-        frame5 = Gtk.Frame(label=_("Image Export"), margin=3)
-        grid5 = Gtk.Grid(row_spacing=6, column_spacing=12, border_width=3)
-        label5 = Gtk.Label(_("Pixels/inch:"))
+        frame5 = Gtk.Frame(label=_("Image Export"), **margins(3))
+        grid5 = Gtk.Grid(row_spacing=6, column_spacing=12, **margins(3))
+        label5 = Gtk.Label(label=_("Pixels/inch:"))
         grid5.attach(label5, 0, 1, 1, 1)
         sb_image_ppi = Gtk.SpinButton.new_with_range(1, 1200, 1)
         sb_image_ppi.props.width_chars = 8
@@ -377,13 +384,14 @@ class Config(object):
         cb_greyscale = Gtk.CheckButton(label=_("Greyscale"))
         cb_greyscale.set_active(self.greyscale())
         grid5.attach(cb_greyscale, 1, 2, 1, 1)
-        frame5.add(grid5)
-        d.vbox.pack_start(frame5, False, False, 8)
+        frame5.set_child(grid5)
+        box_pack_start(vbox, frame5, False, False, 8)
         t = _("For more options see:")
-        frame6 = Gtk.Frame(label=t, shadow_type=Gtk.ShadowType.NONE, margin=3)
-        label6 = Gtk.Label(self._config_file(self.domain), selectable=True, margin=3)
-        frame6.add(label6)
-        d.vbox.pack_start(frame6, False, False, 8)
+        frame6 = Gtk.Frame(label=t, **margins(3))
+        frame6.add_css_class("flat")
+        label6 = Gtk.Label(label=self._config_file(self.domain), selectable=True, **margins(3))
+        frame6.set_child(label6)
+        box_pack_start(vbox, frame6, False, False, 8)
 
         combo.append('', _("System setting"))
         languages = sorted(LANGUAGE_NAMES.items(), key=lambda item: item[1])
@@ -402,10 +410,9 @@ class Config(object):
             combo2.set_active(themes.index(theme))
         else:
             combo2.set_active(0)
-        combo2.set_sensitive(handy_available)
+        combo2.set_sensitive(adw_available)
 
-        d.show_all()
-        result = d.run()
+        result = dialog_run(d)
         if result == Gtk.ResponseType.OK:
             self.set_language(combo.get_active_id())
             num2 = combo2.get_active()
