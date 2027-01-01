@@ -94,6 +94,9 @@ In addition, *PDF Arranger* supports image file import if [img2pdf](https://gitl
 
 ## For developers
 
+We aim to keep PDF Arranger small and simple. Please open an issue to discuss new features before writing code.
+You also need to test and understand the code you contribute.
+
 ```
 git clone https://github.com/pdfarranger/pdfarranger.git
 cd pdfarranger
